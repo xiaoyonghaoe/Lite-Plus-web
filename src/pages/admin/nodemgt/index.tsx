@@ -570,6 +570,9 @@ function inboundForm(row?: any): FormMap {
     id: str(row?.id),
     name: str(row?.name),
     node_uuid: str(row?.node_uuid),
+    node_uuids: Array.isArray(row?.node_uuids)
+      ? row.node_uuids.map((id: any) => str(id)).filter(Boolean).join(",")
+      : str(row?.node_uuids) || str(row?.node_uuid),
     protocol,
     core,
     stack: str(row?.stack) || (row?.id ? "dual" : "ipv4"),
@@ -886,8 +889,28 @@ function routeNodeUUIDs(row?: any): string[] {
   return out;
 }
 
+function routeInboundIDs(row?: any): string[] {
+  const raw = Array.isArray(row?.inbound_ids)
+    ? row.inbound_ids.map((id: any) => str(id)).filter(Boolean)
+    : csvIDs(str(row?.inbound_ids));
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const id of raw) {
+    if (!seen.has(id)) {
+      seen.add(id);
+      out.push(id);
+    }
+  }
+  const primary = str(row?.inbound_id);
+  if (out.length === 0 && primary) {
+    out.push(primary);
+  }
+  return out;
+}
+
 function routeForm(row?: any): FormMap {
   const nodeUUIDs = routeNodeUUIDs(row);
+  const inboundIDs = routeInboundIDs(row);
   const isMulti = nodeUUIDs.length > 1;
   const strategy = !isMulti && chainStrategyOf(row?.strategy) === "failover" ? "failover" : "none";
   const backupDirect = !isMulti && row?.backup_direct === true;
@@ -897,7 +920,8 @@ function routeForm(row?: any): FormMap {
     name: str(row?.name),
     node_uuid: nodeUUIDs[0] || "",
     node_uuids: nodeUUIDs.join(","),
-    inbound_id: isMulti ? "" : str(row?.inbound_id),
+    inbound_id: inboundIDs[0] || "",
+    inbound_ids: inboundIDs.join(","),
     outbound_id: str(row?.outbound_id),
     strategy,
     backup_id: backupId,
@@ -1074,8 +1098,10 @@ function inboundBusyOutsideChain(routes: any[], outbounds: any[]) {
   const outboundIDs = new Set<string>();
   for (const row of routes || []) {
     if (chainManaged(row)) continue;
-    const id = str(row?.inbound_id);
-    if (id) routeIDs.add(id);
+    for (const rawId of routeInboundIDs(row)) {
+      const baseId = rawId.split("#")[0];
+      if (baseId) routeIDs.add(baseId);
+    }
   }
   for (const row of outbounds || []) {
     if (chainManaged(row)) continue;
@@ -1211,6 +1237,7 @@ function outboundUpsertBody(form: FormMap) {
 
 function routeUpsertBody(form: FormMap) {
   const nodeUUIDs = csvIDs(form.node_uuids || form.node_uuid);
+  const inboundIDs = csvIDs(form.inbound_ids || form.inbound_id);
   const isMulti = nodeUUIDs.length > 1;
   const strategy = !isMulti && chainStrategyOf(form.strategy) === "failover" ? "failover" : "none";
   return {
@@ -1218,7 +1245,8 @@ function routeUpsertBody(form: FormMap) {
     node_uuid: nodeUUIDs[0] || "",
     node_uuids: nodeUUIDs,
     name: form.name,
-    inbound_id: isMulti ? "" : form.inbound_id,
+    inbound_id: inboundIDs[0] || "",
+    inbound_ids: inboundIDs,
     outbound_id: form.outbound_id,
     backup_outbound_id: strategy === "failover" ? form.backup_id : "",
     strategy,
@@ -3196,13 +3224,42 @@ export default function PlusAdminPage() {
   const sheetKind = sheet?.kind;
   const sheetId = sheet?.form.id || "";
   const sheetNode = sheet?.form.node_uuid || "";
-  const sheetRouteNodes = useMemo(
-    () => (sheetKind === "route" ? csvIDs(sheet?.form.node_uuids || sheet?.form.node_uuid || "") : []),
-    [sheet?.form.node_uuid, sheet?.form.node_uuids, sheetKind],
+  const sheetInboundNodes = useMemo(
+    () =>
+      sheetKind === "inbound"
+        ? sheetId
+          ? sheetNode
+            ? [sheetNode]
+            : []
+          : csvIDs(sheet?.form.node_uuids || sheet?.form.node_uuid || "")
+        : [],
+    [sheet?.form.node_uuid, sheet?.form.node_uuids, sheetId, sheetKind, sheetNode],
   );
+  const isMultiNodeInbound = sheetKind === "inbound" && !sheetId && sheetInboundNodes.length > 1;
+  const sheetRouteInbounds = useMemo(
+    () => (sheetKind === "route" ? csvIDs(sheet?.form.inbound_ids || sheet?.form.inbound_id || "") : []),
+    [sheet?.form.inbound_id, sheet?.form.inbound_ids, sheetKind],
+  );
+  const sheetRouteNodes = useMemo(() => {
+    if (sheetKind !== "route") return [];
+    if (sheetRouteInbounds.length > 0) {
+      const seen = new Set<string>();
+      const derived: string[] = [];
+      for (const id of sheetRouteInbounds) {
+        const baseId = id.split("#")[0];
+        const uuid = str(inboundById.get(baseId)?.node_uuid);
+        if (uuid && !seen.has(uuid)) {
+          seen.add(uuid);
+          derived.push(uuid);
+        }
+      }
+      if (derived.length > 0) return derived;
+    }
+    return csvIDs(sheet?.form.node_uuids || sheet?.form.node_uuid || "");
+  }, [inboundById, sheet?.form.node_uuid, sheet?.form.node_uuids, sheetKind, sheetRouteInbounds]);
   const isMultiNodeRoute = sheetKind === "route" && sheetRouteNodes.length > 1;
+  const routeSingleNode = sheetKind === "route" && sheetRouteNodes.length === 1 ? sheetRouteNodes[0] : "";
   const sheetName = sheet?.form.name || "";
-  const sheetInboundId = sheet?.form.inbound_id || "";
   const sheetOutboundId = sheet?.form.outbound_id || "";
   const sheetSourceInboundId = sheet?.form.source_inbound_id || "";
   const sheetSourceInboundIds = sheet?.form.source_inbound_ids || "";
@@ -3301,28 +3358,45 @@ export default function PlusAdminPage() {
     (inboundStackOptions.includes(sheet?.form.stack as (typeof STACKS)[number])
       ? sheet?.form.stack
       : inboundStackOptions[0] || sheet?.form.stack) || "";
-  const nodeInboundOptions = useMemo(
-    () =>
-      inboundOptions.filter((item) => {
-        const baseId = item.value.split("#")[0];
-        const row = inboundById.get(baseId);
-        if (sheetNode && row?.node_uuid !== sheetNode) return false;
-        if (sheetKind === "route" && forwardingSourceInboundIDs.has(baseId) && item.value !== sheetInboundId) return false;
-        return true;
-      }),
-    [forwardingSourceInboundIDs, inboundById, inboundOptions, sheetInboundId, sheetKind, sheetNode],
-  );
+  const routeInboundOptions = useMemo(() => {
+    const selectedSet = new Set(sheetRouteInbounds);
+    return inbounds.flatMap((row) => {
+      const nodeLabel = nodeName(row.node_uuid);
+      const baseBlocked = forwardingSourceInboundIDs.has(row.id) && !selectedSet.has(row.id);
+      const vtags: string[] = Array.isArray(row.virtual_tags) ? row.virtual_tags : [];
+      const items: SelectOption[] = [];
+      if (!baseBlocked) {
+        items.push({
+          value: row.id,
+          label: `${nodeLabel} / ${row.name} · ${row.protocol} :${row.port}`,
+        });
+      }
+      for (const rawTag of vtags) {
+        const tag = String(rawTag || "").trim();
+        if (!tag) continue;
+        const vid = `${row.id}#${tag}`;
+        if (forwardingSourceInboundIDs.has(row.id) && !selectedSet.has(vid)) continue;
+        items.push({
+          value: vid,
+          label: `${nodeLabel} / ${row.name} [${tag}] · ${row.protocol} :${row.port}`,
+        });
+      }
+      return items;
+    });
+  }, [forwardingSourceInboundIDs, inbounds, nodeName, sheetRouteInbounds]);
   const nodeOutboundOptions = useMemo(
-    () =>
-      outboundOptions.filter((item) => {
+    () => {
+      const activeNode = sheetKind === "route" ? routeSingleNode : sheetNode;
+      return outboundOptions.filter((item) => {
         const row = outboundById.get(item.value);
-        return !sheetNode || row?.node_uuid === sheetNode;
-      }),
-    [outboundById, outboundOptions, sheetNode],
+        return !activeNode || row?.node_uuid === activeNode;
+      });
+    },
+    [outboundById, outboundOptions, routeSingleNode, sheetKind, sheetNode],
   );
   const routeOutboundChoices = useMemo(
-    () => (isMultiNodeRoute ? builtinOutboundOptions : [...builtinOutboundOptions, ...nodeOutboundOptions]),
-    [builtinOutboundOptions, isMultiNodeRoute, nodeOutboundOptions],
+    () => (isMultiNodeRoute || !routeSingleNode ? builtinOutboundOptions : [...builtinOutboundOptions, ...nodeOutboundOptions]),
+    [builtinOutboundOptions, isMultiNodeRoute, nodeOutboundOptions, routeSingleNode],
   );
   const routeBackupOptions = useMemo(
     () => [
@@ -3452,13 +3526,13 @@ export default function PlusAdminPage() {
 
   const openCreate = (kind: SheetKind) => {
     const forms: Record<SheetKind, FormMap> = {
-      inbound: inboundForm(),
+      inbound: inboundForm({ node_uuid: nodeFilter[0] || "", node_uuids: nodeFilter.join(",") }),
       user: userForm({}),
       plan: planForm({}),
       cert: certForm({ node_uuid: nodeFilterUUID }),
       subscription: subscriptionForm({}),
       outbound: outboundForm({}),
-      route: routeForm({ node_uuids: nodeFilter.length ? nodeFilter : undefined }),
+      route: routeForm({}),
       chain: chainForm({}),
       node: nodeForm({ node_uuid: nodeFilterUUID }),
     };
@@ -3727,8 +3801,11 @@ export default function PlusAdminPage() {
       const form = sheet.form;
       let saved: any;
       if (sheet.kind === "inbound") {
-        if (form.security === "tls" && !form.cert_id) {
-          setError(t("nodemgt.no_certs"));
+        const targetNodes = form.id
+          ? (form.node_uuid ? [form.node_uuid] : [])
+          : csvIDs(form.node_uuids || form.node_uuid);
+        if (!targetNodes.length) {
+          setError(t("nodemgt.node_help"));
           return;
         }
         if (form.share_strategy === "other" && !form.public_host.trim()) {
@@ -3747,11 +3824,73 @@ export default function PlusAdminPage() {
             return;
           }
         }
+        if (targetNodes.length > 1) {
+          if (form.security === "tls") {
+            const missing = targetNodes.filter((uuid) => !firstIssuedCert(uuid));
+            if (missing.length > 0) {
+              setError(`以下服务器尚未签发可用证书：${missing.map((uuid) => nodeName(uuid)).join("、")}`);
+              return;
+            }
+          }
+          const needsGrant = targetNodes.some((uuid) =>
+            inboundNeedsFirewallGrant(form, null, Boolean(inboundNodeOf(uuid))),
+          );
+          if (needsGrant) {
+            if (form.firewall_allow === "true" && form.enabled !== "false") {
+              for (const uuid of targetNodes) {
+                const reason = inboundFirewallReason(uuid);
+                if (reason) {
+                  setError(`${nodeName(uuid)}: ${firewallUnavailableLabel(reason)}`);
+                  return;
+                }
+              }
+            }
+            if (!firewallGrant && !isRemoteGrantLive(grantRef.current, grantExpiresAtRef.current)) {
+              setFwAuthPending("save");
+              setFwAuthOpen(true);
+              return;
+            }
+          }
+          const resolvedGrant = needsGrant ? (firewallGrant || await authorizeFirewall("", "", false)) : "";
+          const createdRows: any[] = [];
+          for (const uuid of targetNodes) {
+            const stacks = inboundStacksForNode(inboundNodeOf(uuid));
+            const stack = stacks.includes(form.stack as (typeof STACKS)[number]) ? form.stack : stacks[0] || form.stack;
+            let perNodeForm: FormMap = { ...form, node_uuid: uuid, stack };
+            if (form.security === "tls") {
+              const cert = firstIssuedCert(uuid);
+              if (cert) {
+                perNodeForm = { ...perNodeForm, ...bindCertPatch(cert.id, perNodeForm) };
+              }
+            }
+            const body: Record<string, unknown> = inboundUpsertBody(perNodeForm);
+            if (needsGrant && inboundNeedsFirewallGrant(perNodeForm, null, Boolean(inboundNodeOf(uuid)))) {
+              body.grant = resolvedGrant;
+              body.page_id = pageIDRef.current;
+            }
+            const one = takeFirewallResult(await call("admin:nodemgt.inbound.upsert", body));
+            const row = upsertedRow("inbound", one);
+            if (row) createdRows.push(row);
+          }
+          if (createdRows.length > 0) {
+            commitRows("inbounds", (rows) => createdRows.reduce((acc, row) => mergeById(acc, row), rows));
+          }
+          closeSheet();
+          await loadAfterChange();
+          toast.success(`已为 ${targetNodes.length} 台服务器创建入站`);
+          return;
+        }
+        const singleNodeUUID = targetNodes[0];
+        if (form.security === "tls" && !form.cert_id) {
+          setError(t("nodemgt.no_certs"));
+          return;
+        }
         const existing = inbounds.find((row) => str(row.id) === form.id) || null;
-        const needsGrant = inboundNeedsFirewallGrant(form, existing, Boolean(inboundNodeOf(form.node_uuid)));
+        const singleForm: FormMap = { ...form, node_uuid: singleNodeUUID };
+        const needsGrant = inboundNeedsFirewallGrant(singleForm, existing, Boolean(inboundNodeOf(singleNodeUUID)));
         if (needsGrant) {
-          if (form.firewall_allow === "true" && form.enabled !== "false") {
-            const reason = inboundFirewallReason(form.node_uuid);
+          if (singleForm.firewall_allow === "true" && singleForm.enabled !== "false") {
+            const reason = inboundFirewallReason(singleNodeUUID);
             if (reason) {
               setError(firewallUnavailableLabel(reason));
               return;
@@ -3763,9 +3902,9 @@ export default function PlusAdminPage() {
             return;
           }
         }
-        const stacks = inboundStacksForNode(inboundNodeOf(form.node_uuid));
-        const stack = stacks.includes(form.stack as (typeof STACKS)[number]) ? form.stack : stacks[0] || form.stack;
-        const body: Record<string, unknown> = inboundUpsertBody({ ...form, stack });
+        const stacks = inboundStacksForNode(inboundNodeOf(singleNodeUUID));
+        const stack = stacks.includes(singleForm.stack as (typeof STACKS)[number]) ? singleForm.stack : stacks[0] || singleForm.stack;
+        const body: Record<string, unknown> = inboundUpsertBody({ ...singleForm, stack });
         if (needsGrant) {
           body.grant = firewallGrant || await authorizeFirewall("", "", false);
           body.page_id = pageIDRef.current;
@@ -3857,7 +3996,22 @@ export default function PlusAdminPage() {
         }
         saved = await call("admin:nodemgt.outbound.upsert", outboundUpsertBody(form));
       } else if (sheet.kind === "route") {
-        const routeNodes = csvIDs(form.node_uuids || form.node_uuid);
+        const routeInbounds = csvIDs(form.inbound_ids || form.inbound_id);
+        const derivedNodes: string[] = [];
+        const seenNodes = new Set<string>();
+        for (const id of routeInbounds) {
+          const baseId = id.split("#")[0];
+          const uuid = str(inboundById.get(baseId)?.node_uuid);
+          if (uuid && !seenNodes.has(uuid)) {
+            seenNodes.add(uuid);
+            derivedNodes.push(uuid);
+          }
+        }
+        const routeNodes = derivedNodes.length > 0 ? derivedNodes : csvIDs(form.node_uuids || form.node_uuid);
+        if (!routeInbounds.length && !(form.id && routeNodes.length > 0)) {
+          setError("请至少选择一个入站");
+          return;
+        }
         if (!routeNodes.length) {
           setError(t("nodemgt.node_help"));
           return;
@@ -3866,9 +4020,13 @@ export default function PlusAdminPage() {
           setError(t("nodemgt.route_outbound_required"));
           return;
         }
+        if (routeInbounds.some((id) => forwardingSourceInboundIDs.has(id.split("#")[0]))) {
+          setError(t("nodemgt.chain_in_use"));
+          return;
+        }
         if (routeNodes.length > 1) {
           if (form.outbound_id !== "direct" && form.outbound_id !== "block") {
-            setError("多服务器路由规则仅支持直连或阻断出站");
+            setError("跨多台服务器的路由规则仅支持直连或阻断出站");
             return;
           }
         } else {
@@ -3876,12 +4034,15 @@ export default function PlusAdminPage() {
             setError(t("nodemgt.route_backup_required"));
             return;
           }
-          if (form.inbound_id && forwardingSourceInboundIDs.has(form.inbound_id)) {
-            setError(t("nodemgt.chain_in_use"));
-            return;
-          }
         }
-        saved = await call("admin:nodemgt.route.upsert", routeUpsertBody(form));
+        saved = await call(
+          "admin:nodemgt.route.upsert",
+          routeUpsertBody({
+            ...form,
+            node_uuid: routeNodes[0] || "",
+            node_uuids: routeNodes.join(","),
+          }),
+        );
       } else if (sheet.kind === "chain") {
         const strategy = chainStrategyOf(form.strategy);
         const landingIDs = chainLandingIDs(form);
@@ -5309,11 +5470,20 @@ export default function PlusAdminPage() {
                   key: "inbound",
                   label: t("nodemgt.col_inbound"),
                   width: "16%",
-                  render: (row) => (
-                    <CellEllipsis
-                      value={inboundLabelById.get(row.inbound_id) || t("nodemgt.route_all_inbounds")}
-                    />
-                  ),
+                  render: (row) => {
+                    const ids = routeInboundIDs(row);
+                    if (!ids.length) return <CellEllipsis value={t("nodemgt.route_all_inbounds")} />;
+                    const multiNode = routeNodeUUIDs(row).length > 1;
+                    const text = ids
+                      .map((id) => {
+                        const baseLabel = inboundLabelById.get(id) || id;
+                        if (!multiNode) return baseLabel;
+                        const inb = inboundById.get(id.split("#")[0]);
+                        return inb ? `${nodeName(inb.node_uuid)} / ${baseLabel}` : baseLabel;
+                      })
+                      .join("、");
+                    return <CellEllipsis value={text} />;
+                  },
                 },
                 {
                   key: "outbound",
@@ -5783,20 +5953,48 @@ export default function PlusAdminPage() {
                   onChange={(next) => setForm({ enabled: next ? "true" : "false" })}
                 />
                 <Field label={t("nodemgt.col_remark")} value={sheet.form.name} onChange={(value) => setForm({ name: value })} />
-                <SelectField
-                  label={t("nodemgt.col_node")}
-                  value={sheet.form.node_uuid}
-                  onChange={(value) => {
-                    const patch: FormMap = { node_uuid: value, cert_id: "" };
-                    if (sheet.form.security === "tls") {
-                      const cert = firstIssuedCert(value);
-                      if (cert) Object.assign(patch, bindCertPatch(cert.id, sheet.form));
+                {!sheet.form.id ? (
+                  <MultiSelectField
+                    label={t("nodemgt.col_node")}
+                    value={sheetInboundNodes}
+                    onChange={(nextNodes) => {
+                      const nextSingle = nextNodes.length === 1 ? nextNodes[0] : "";
+                      const patch: FormMap = {
+                        node_uuid: nextNodes[0] || "",
+                        node_uuids: nextNodes.join(","),
+                        cert_id: "",
+                      };
+                      if (nextSingle && sheet.form.security === "tls") {
+                        const cert = firstIssuedCert(nextSingle);
+                        if (cert) Object.assign(patch, bindCertPatch(cert.id, sheet.form));
+                      }
+                      setForm(patch);
+                    }}
+                    options={nodeOptions}
+                    helper={
+                      isMultiNodeInbound
+                        ? `已选择 ${sheetInboundNodes.length} 台服务器：保存时将在每台服务器上分别创建该入站`
+                        : undefined
                     }
-                    setForm(patch);
-                  }}
-                  options={nodeOptions.length ? nodeOptions : [{ value: "", label: t("nodemgt.no_nodes") }]}
-                  searchable
-                />
+                    emptyLabel={t("nodemgt.no_nodes")}
+                    searchable
+                  />
+                ) : (
+                  <SelectField
+                    label={t("nodemgt.col_node")}
+                    value={sheet.form.node_uuid}
+                    onChange={(value) => {
+                      const patch: FormMap = { node_uuid: value, cert_id: "" };
+                      if (sheet.form.security === "tls") {
+                        const cert = firstIssuedCert(value);
+                        if (cert) Object.assign(patch, bindCertPatch(cert.id, sheet.form));
+                      }
+                      setForm(patch);
+                    }}
+                    options={nodeOptions.length ? nodeOptions : [{ value: "", label: t("nodemgt.no_nodes") }]}
+                    searchable
+                  />
+                )}
                 <TwoCol>
                   <SelectField
                     label={t("nodemgt.col_protocol")}
@@ -6103,14 +6301,20 @@ export default function PlusAdminPage() {
             {sheet.form.security === "tls" ? (
               <>
                 <FormSection title={t("nodemgt.section_tls")} />
-                <SelectField
-                  label={t("nodemgt.cert_bind")}
-                  value={sheet.form.cert_id}
-                  onChange={(value) => setForm(bindCertPatch(value, sheet.form))}
-                  options={certOptions}
-                  helper={issuedCerts.length ? t("nodemgt.cert_bind_help") : t("nodemgt.no_certs")}
-                  searchable
-                />
+                {isMultiNodeInbound ? (
+                  <SettingsAlert severity="info">
+                    多服务器创建 TLS 入站时，将自动使用每台服务器已签发的首张证书；若某台服务器暂无可用证书，保存时会提示。
+                  </SettingsAlert>
+                ) : (
+                  <SelectField
+                    label={t("nodemgt.cert_bind")}
+                    value={sheet.form.cert_id}
+                    onChange={(value) => setForm(bindCertPatch(value, sheet.form))}
+                    options={certOptions}
+                    helper={issuedCerts.length ? t("nodemgt.cert_bind_help") : t("nodemgt.no_certs")}
+                    searchable
+                  />
+                )}
                 <Field
                   label={t("nodemgt.tls_domain")}
                   value={sheet.form.tls_domain}
@@ -6658,59 +6862,77 @@ export default function PlusAdminPage() {
           >
             {sheetTab !== "match" ? (
               <>
+            <Field label={t("nodemgt.col_name")} value={sheet.form.name} onChange={(value) => setForm({ name: value })} />
             <MultiSelectField
-              label={t("nodemgt.col_node")}
-              value={sheetRouteNodes}
-              onChange={(nextNodes) => {
-                const prevSingle = sheetRouteNodes.length === 1 ? sheetRouteNodes[0] : "";
+              label={t("nodemgt.col_inbounds", "入站")}
+              value={sheetRouteInbounds}
+              onChange={(nextInbounds) => {
+                const seenNodes = new Set<string>();
+                const nextNodes: string[] = [];
+                for (const id of nextInbounds) {
+                  const baseId = id.split("#")[0];
+                  const uuid = str(inboundById.get(baseId)?.node_uuid);
+                  if (uuid && !seenNodes.has(uuid)) {
+                    seenNodes.add(uuid);
+                    nextNodes.push(uuid);
+                  }
+                }
+                const prevSingle = routeSingleNode;
                 const nextSingle = nextNodes.length === 1 ? nextNodes[0] : "";
+                const keepBuiltin = sheet.form.outbound_id === "direct" || sheet.form.outbound_id === "block";
                 if (nextNodes.length > 1) {
-                  const keepBuiltin = sheet.form.outbound_id === "direct" || sheet.form.outbound_id === "block";
                   setForm({
-                    node_uuid: nextNodes[0] || "",
+                    inbound_ids: nextInbounds.join(","),
+                    inbound_id: nextInbounds[0] || "",
                     node_uuids: nextNodes.join(","),
-                    inbound_id: "",
+                    node_uuid: nextNodes[0] || "",
                     strategy: "none",
                     outbound_id: keepBuiltin ? sheet.form.outbound_id : "",
                     backup_id: "",
                     fallback_direct: "false",
                   });
-                } else if (nextSingle !== prevSingle) {
+                } else if (nextSingle && nextSingle !== prevSingle) {
                   setForm({
-                    node_uuid: nextSingle,
+                    inbound_ids: nextInbounds.join(","),
+                    inbound_id: nextInbounds[0] || "",
                     node_uuids: nextNodes.join(","),
-                    inbound_id: "",
-                    outbound_id: sheet.form.outbound_id === "direct" || sheet.form.outbound_id === "block" ? sheet.form.outbound_id : "",
+                    node_uuid: nextSingle,
+                    outbound_id: keepBuiltin ? sheet.form.outbound_id : "",
                     backup_id: "",
+                  });
+                } else if (nextInbounds.length === 0) {
+                  setForm({
+                    inbound_ids: "",
+                    inbound_id: "",
+                    ...(sheet.form.id ? {} : { node_uuids: "", node_uuid: "" }),
+                    strategy: "none",
+                    outbound_id: keepBuiltin ? sheet.form.outbound_id : "",
+                    backup_id: "",
+                    fallback_direct: "false",
                   });
                 } else {
                   setForm({
-                    node_uuid: nextNodes[0] || "",
+                    inbound_ids: nextInbounds.join(","),
+                    inbound_id: nextInbounds[0] || "",
                     node_uuids: nextNodes.join(","),
+                    node_uuid: nextNodes[0] || "",
                   });
                 }
               }}
-              options={nodeOptions}
+              options={routeInboundOptions}
               helper={
-                isMultiNodeRoute
-                  ? "已选择多台服务器：规则将应用到各服务器的全部入站，出站仅支持直连或阻断"
-                  : t("nodemgt.node_help")
+                sheetRouteInbounds.length === 0
+                  ? sheet.form.id && sheetRouteNodes.length > 0
+                    ? `当前为旧版全入站规则（服务器：${sheetRouteNodes.map((id) => nodeName(id)).join("、")}），可直接多选具体入站替换`
+                    : "请选择一个或多个入站（支持跨服务器多选，含虚拟入站）"
+                  : isMultiNodeRoute
+                    ? `已跨 ${sheetRouteNodes.length} 台服务器（${sheetRouteNodes.map((id) => nodeName(id)).join("、")}）：出站仅支持直连或阻断`
+                    : `所属服务器：${nodeName(sheetRouteNodes[0])}（支持该服务器自定义出站与容灾）`
               }
-              emptyLabel={t("nodemgt.no_nodes")}
+              emptyLabel={t("nodemgt.no_inbounds")}
               searchable
             />
-            <Field label={t("nodemgt.col_name")} value={sheet.form.name} onChange={(value) => setForm({ name: value })} />
-            {!isMultiNodeRoute ? (
-            <SelectField
-              label={t("nodemgt.col_inbound")}
-              value={sheet.form.inbound_id}
-              onChange={(value) => setForm({ inbound_id: value })}
-              options={nodeInboundOptions}
-              helper={t("nodemgt.route_inbound_help")}
-              searchable
-            />
-            ) : null}
-            {!isMultiNodeRoute ? (
+            {!isMultiNodeRoute && routeSingleNode ? (
             <SelectField
               label={t("nodemgt.chain_strategy")}
               value={chainStrategyOf(sheet.form.strategy) === "failover" ? "failover" : "none"}
@@ -6723,17 +6945,17 @@ export default function PlusAdminPage() {
             />
             ) : null}
             <SelectField
-              label={t(!isMultiNodeRoute && chainStrategyOf(sheet.form.strategy) === "failover" ? "nodemgt.route_primary" : "nodemgt.col_outbound")}
+              label={t(!isMultiNodeRoute && routeSingleNode && chainStrategyOf(sheet.form.strategy) === "failover" ? "nodemgt.route_primary" : "nodemgt.col_outbound")}
               value={sheet.form.outbound_id}
               onChange={(value) => setForm({
                 outbound_id: value,
                 backup_id: sheet.form.backup_id === value ? "" : sheet.form.backup_id,
               })}
               options={routeOutboundChoices}
-              helper={t(!isMultiNodeRoute && chainStrategyOf(sheet.form.strategy) === "failover" ? "nodemgt.route_primary_help" : "nodemgt.route_outbound_help")}
+              helper={t(!isMultiNodeRoute && routeSingleNode && chainStrategyOf(sheet.form.strategy) === "failover" ? "nodemgt.route_primary_help" : "nodemgt.route_outbound_help")}
               searchable
             />
-            {!isMultiNodeRoute && chainStrategyOf(sheet.form.strategy) === "failover" ? (
+            {!isMultiNodeRoute && routeSingleNode && chainStrategyOf(sheet.form.strategy) === "failover" ? (
             <SelectField
               label={t("nodemgt.route_backup")}
               value={sheet.form.backup_id}
@@ -6743,7 +6965,7 @@ export default function PlusAdminPage() {
               searchable
             />
             ) : null}
-            {!isMultiNodeRoute && routeShowsFallback(sheet.form) ? (
+            {!isMultiNodeRoute && routeSingleNode && routeShowsFallback(sheet.form) ? (
             <SheetSwitch
               title={t("nodemgt.chain_fallback_direct")}
               description={t("nodemgt.route_fallback_direct_help")}
