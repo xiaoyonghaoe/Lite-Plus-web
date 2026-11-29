@@ -825,7 +825,27 @@ function outboundUsesUTLS(protocol: string) {
   return protocol !== "hysteria2" && protocol !== "tuic";
 }
 
+function outboundNodeUUIDs(row?: any): string[] {
+  const raw = Array.isArray(row?.node_uuids)
+    ? row.node_uuids.map((id: any) => str(id)).filter(Boolean)
+    : csvIDs(str(row?.node_uuids));
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const id of raw) {
+    if (!seen.has(id)) {
+      seen.add(id);
+      out.push(id);
+    }
+  }
+  const primary = str(row?.node_uuid);
+  if (out.length === 0 && primary) {
+    out.push(primary);
+  }
+  return out;
+}
+
 function outboundForm(row?: any): FormMap {
+  const nodeUUIDs = outboundNodeUUIDs(row);
   const protocol = str(row?.protocol, "vless");
   const core = str(row?.core, defaultCore(protocol));
   let transport = str(row?.transport, defaultTransport(protocol));
@@ -839,10 +859,8 @@ function outboundForm(row?: any): FormMap {
   return {
     id: str(row?.id),
     name: str(row?.name),
-    node_uuid: str(row?.node_uuid),
-    node_uuids: Array.isArray(row?.node_uuids)
-      ? row.node_uuids.map((id: any) => str(id)).filter(Boolean).join(",")
-      : str(row?.node_uuids) || str(row?.node_uuid),
+    node_uuid: nodeUUIDs[0] || "",
+    node_uuids: nodeUUIDs.join(","),
     protocol,
     core,
     address: str(row?.address),
@@ -1204,9 +1222,12 @@ function inboundUpsertBody(form: FormMap) {
 }
 
 function outboundUpsertBody(form: FormMap) {
+  const nodeUUIDs = csvIDs(form.node_uuids || form.node_uuid);
+  const isMulti = nodeUUIDs.length > 1;
   return {
     id: form.id || undefined,
-    node_uuid: form.node_uuid,
+    node_uuid: nodeUUIDs[0] || "",
+    node_uuids: nodeUUIDs,
     name: form.name || defaultOutboundName(form.protocol),
     protocol: form.protocol,
     core: form.core,
@@ -1226,7 +1247,7 @@ function outboundUpsertBody(form: FormMap) {
     ws_host: form.ws_host,
     grpc_service: form.grpc_service,
     ss_method: form.protocol === "shadowsocks" ? form.ss_method : undefined,
-    via_outbound: form.via_outbound,
+    via_outbound: isMulti ? "" : form.via_outbound,
     reality_public_key: form.reality_public_key,
     reality_short_id: form.reality_short_id,
     spider_x: form.spider_x,
@@ -1238,8 +1259,7 @@ function outboundUpsertBody(form: FormMap) {
 function routeUpsertBody(form: FormMap) {
   const nodeUUIDs = csvIDs(form.node_uuids || form.node_uuid);
   const inboundIDs = csvIDs(form.inbound_ids || form.inbound_id);
-  const isMulti = nodeUUIDs.length > 1;
-  const strategy = !isMulti && chainStrategyOf(form.strategy) === "failover" ? "failover" : "none";
+  const strategy = chainStrategyOf(form.strategy) === "failover" ? "failover" : "none";
   return {
     id: form.id || undefined,
     node_uuid: nodeUUIDs[0] || "",
@@ -1250,8 +1270,8 @@ function routeUpsertBody(form: FormMap) {
     outbound_id: form.outbound_id,
     backup_outbound_id: strategy === "failover" ? form.backup_id : "",
     strategy,
-    backup_direct: !isMulti && routeBackupDirect(form),
-    fallback_direct: !isMulti && routeShowsFallback(form) && form.fallback_direct === "true",
+    backup_direct: routeBackupDirect(form),
+    fallback_direct: routeShowsFallback(form) && form.fallback_direct === "true",
     domain: form.domain,
     ip: form.ip,
     network: form.network,
@@ -3096,9 +3116,17 @@ export default function PlusAdminPage() {
     return visibleSubs;
   }, [matchSearch, subs]);
   const visibleOutbounds = useMemo(() => {
-    const visibleOutbounds = outbounds.filter((row) => !chainManaged(row) && matchNode(row) && matchSearch(row, ["name", "protocol", "address"])).slice().sort(byCreatedAt);
+    const visibleOutbounds = outbounds
+      .filter(
+        (row) =>
+          !chainManaged(row) &&
+          (nodeFilterSet.size === 0 || outboundNodeUUIDs(row).some((id) => nodeFilterSet.has(id))) &&
+          matchSearch(row, ["name", "protocol", "address"]),
+      )
+      .slice()
+      .sort(byCreatedAt);
     return visibleOutbounds;
-  }, [matchNode, matchSearch, outbounds]);
+  }, [matchSearch, nodeFilterSet, outbounds]);
   const visibleRoutes = useMemo(
     () =>
       routes
@@ -3139,8 +3167,12 @@ export default function PlusAdminPage() {
       }
     }
     for (const row of outbounds) {
-      if (row.enabled !== false && row.node_uuid && !sampleByNode.has(row.node_uuid)) {
-        sampleByNode.set(row.node_uuid, row);
+      if (row.enabled !== false) {
+        for (const uuid of outboundNodeUUIDs(row)) {
+          if (!sampleByNode.has(uuid)) {
+            sampleByNode.set(uuid, row);
+          }
+        }
       }
     }
     for (const row of routes) {
@@ -3225,17 +3257,10 @@ export default function PlusAdminPage() {
   const sheetId = sheet?.form.id || "";
   const sheetNode = sheet?.form.node_uuid || "";
   const sheetOutboundNodes = useMemo(
-    () =>
-      sheetKind === "outbound"
-        ? sheetId
-          ? sheetNode
-            ? [sheetNode]
-            : []
-          : csvIDs(sheet?.form.node_uuids || sheet?.form.node_uuid || "")
-        : [],
-    [sheet?.form.node_uuid, sheet?.form.node_uuids, sheetId, sheetKind, sheetNode],
+    () => (sheetKind === "outbound" ? csvIDs(sheet?.form.node_uuids || sheet?.form.node_uuid || "") : []),
+    [sheet?.form.node_uuid, sheet?.form.node_uuids, sheetKind],
   );
-  const isMultiNodeOutbound = sheetKind === "outbound" && !sheetId && sheetOutboundNodes.length > 1;
+  const isMultiNodeOutbound = sheetKind === "outbound" && sheetOutboundNodes.length > 1;
   const sheetRouteInbounds = useMemo(
     () => (sheetKind === "route" ? csvIDs(sheet?.form.inbound_ids || sheet?.form.inbound_id || "") : []),
     [sheet?.form.inbound_id, sheet?.form.inbound_ids, sheetKind],
@@ -3258,7 +3283,6 @@ export default function PlusAdminPage() {
     return csvIDs(sheet?.form.node_uuids || sheet?.form.node_uuid || "");
   }, [inboundById, sheet?.form.node_uuid, sheet?.form.node_uuids, sheetKind, sheetRouteInbounds]);
   const isMultiNodeRoute = sheetKind === "route" && sheetRouteNodes.length > 1;
-  const routeSingleNode = sheetKind === "route" && sheetRouteNodes.length === 1 ? sheetRouteNodes[0] : "";
   const sheetName = sheet?.form.name || "";
   const sheetOutboundId = sheet?.form.outbound_id || "";
   const sheetSourceInboundId = sheet?.form.source_inbound_id || "";
@@ -3384,19 +3408,24 @@ export default function PlusAdminPage() {
       return items;
     });
   }, [forwardingSourceInboundIDs, inbounds, nodeName, sheetRouteInbounds]);
-  const nodeOutboundOptions = useMemo(
-    () => {
-      const activeNode = sheetKind === "route" ? routeSingleNode : sheetNode;
+  const nodeOutboundOptions = useMemo(() => {
+    if (sheetKind === "route") {
+      if (sheetRouteNodes.length === 0) return [];
       return outboundOptions.filter((item) => {
         const row = outboundById.get(item.value);
-        return !activeNode || row?.node_uuid === activeNode;
+        if (!row) return false;
+        const obNodes = new Set(outboundNodeUUIDs(row));
+        return sheetRouteNodes.every((uuid) => obNodes.has(uuid));
       });
-    },
-    [outboundById, outboundOptions, routeSingleNode, sheetKind, sheetNode],
-  );
+    }
+    return outboundOptions.filter((item) => {
+      const row = outboundById.get(item.value);
+      return !sheetNode || (row ? outboundNodeUUIDs(row).includes(sheetNode) : false);
+    });
+  }, [outboundById, outboundOptions, sheetKind, sheetNode, sheetRouteNodes]);
   const routeOutboundChoices = useMemo(
-    () => (isMultiNodeRoute || !routeSingleNode ? builtinOutboundOptions : [...builtinOutboundOptions, ...nodeOutboundOptions]),
-    [builtinOutboundOptions, isMultiNodeRoute, nodeOutboundOptions, routeSingleNode],
+    () => [...builtinOutboundOptions, ...nodeOutboundOptions],
+    [builtinOutboundOptions, nodeOutboundOptions],
   );
   const routeBackupOptions = useMemo(
     () => [
@@ -3408,7 +3437,7 @@ export default function PlusAdminPage() {
   const viaOutboundOptions = useMemo(
     () =>
       outbounds
-        .filter((row) => !chainManaged(row) && (!sheetNode || row.node_uuid === sheetNode) && row.name && row.name !== sheetName)
+        .filter((row) => !chainManaged(row) && (!sheetNode || outboundNodeUUIDs(row).includes(sheetNode)) && row.name && row.name !== sheetName)
         .map((row) => ({ value: row.name, label: row.name })),
     [outbounds, sheetName, sheetNode],
   );
@@ -3916,9 +3945,7 @@ export default function PlusAdminPage() {
       } else if (sheet.kind === "subscription") {
         saved = await call("admin:nodemgt.subscription.upsert", subscriptionUpsertBody(form));
       } else if (sheet.kind === "outbound") {
-        const targetNodes = form.id
-          ? (form.node_uuid ? [form.node_uuid] : [])
-          : csvIDs(form.node_uuids || form.node_uuid);
+        const targetNodes = csvIDs(form.node_uuids || form.node_uuid);
         if (!targetNodes.length) {
           setError(t("nodemgt.node_help"));
           return;
@@ -3942,25 +3969,7 @@ export default function PlusAdminPage() {
           setError(t("nodemgt.chain_in_use"));
           return;
         }
-        if (targetNodes.length > 1) {
-          const createdRows: any[] = [];
-          for (const uuid of targetNodes) {
-            const one = await call(
-              "admin:nodemgt.outbound.upsert",
-              outboundUpsertBody({ ...form, node_uuid: uuid, via_outbound: "" }),
-            );
-            const row = upsertedRow("outbound", one);
-            if (row) createdRows.push(row);
-          }
-          if (createdRows.length > 0) {
-            commitRows("outbounds", (rows) => createdRows.reduce((acc, row) => mergeById(acc, row), rows));
-          }
-          closeSheet();
-          await loadAfterChange();
-          toast.success(`已为 ${targetNodes.length} 台服务器创建出站`);
-          return;
-        }
-        saved = await call("admin:nodemgt.outbound.upsert", outboundUpsertBody({ ...form, node_uuid: targetNodes[0] }));
+        saved = await call("admin:nodemgt.outbound.upsert", outboundUpsertBody(form));
       } else if (sheet.kind === "route") {
         const routeInbounds = csvIDs(form.inbound_ids || form.inbound_id);
         const derivedNodes: string[] = [];
@@ -3990,16 +3999,9 @@ export default function PlusAdminPage() {
           setError(t("nodemgt.chain_in_use"));
           return;
         }
-        if (routeNodes.length > 1) {
-          if (form.outbound_id !== "direct" && form.outbound_id !== "block") {
-            setError("跨多台服务器的路由规则仅支持直连或阻断出站");
-            return;
-          }
-        } else {
-          if (chainStrategyOf(form.strategy) === "failover" && !form.backup_id) {
-            setError(t("nodemgt.route_backup_required"));
-            return;
-          }
+        if (chainStrategyOf(form.strategy) === "failover" && !form.backup_id) {
+          setError(t("nodemgt.route_backup_required"));
+          return;
         }
         saved = await call(
           "admin:nodemgt.route.upsert",
@@ -5396,13 +5398,35 @@ export default function PlusAdminPage() {
               rows={listPager.pageItems}
               columns={[
                 { key: "name", label: t("nodemgt.col_name"), width: "18%", render: (row) => <CellEllipsis value={str(row.name)} /> },
-                { key: "node", label: t("nodemgt.col_node"), width: "16%", render: (row) => <CellEllipsis value={nodeName(row.node_uuid)} /> },
+                {
+                  key: "node",
+                  label: t("nodemgt.col_node"),
+                  width: "16%",
+                  render: (row) => <CellEllipsis value={outboundNodeUUIDs(row).map((uuid) => nodeName(uuid)).join("、")} />,
+                },
                 { key: "protocol", label: t("nodemgt.col_protocol"), width: "12%", render: (row) => t(`nodemgt.outbound_${row.protocol}`, { defaultValue: row.protocol }) },
                 { key: "address", label: t("nodemgt.col_address"), width: "20%", render: (row) => <CellEllipsis value={row.address ? `${row.address}${row.dest_port ? `:${row.dest_port}` : ""}` : "—"} /> },
-                { key: "delivery", label: t("nodemgt.col_delivery"), render: (row) => {
-                  const cmd = nodeDelivery(row.node_uuid);
-                  return <DeliveryChip status={inboundDeliveryOf(row, cmd)} error={inboundTouched(row, cmd) ? cmd?.last_error : undefined} />;
-                } },
+                {
+                  key: "delivery",
+                  label: t("nodemgt.col_delivery"),
+                  render: (row) => {
+                    const targetUUIDs = outboundNodeUUIDs(row);
+                    const statuses = targetUUIDs.map((uuid) => {
+                      const cmd = nodeDelivery(uuid);
+                      return {
+                        status: inboundDeliveryOf(row, cmd),
+                        error: inboundTouched(row, cmd) ? cmd?.last_error : undefined,
+                      };
+                    });
+                    const failed = statuses.find((item) => item.status === "failed");
+                    if (failed) return <DeliveryChip status="failed" error={failed.error} />;
+                    const sent = statuses.find((item) => item.status === "sent");
+                    if (sent) return <DeliveryChip status="sent" />;
+                    const saved = statuses.find((item) => item.status === "saved");
+                    if (saved) return <DeliveryChip status="saved" />;
+                    return <DeliveryChip status="applied" />;
+                  },
+                },
                 { key: "enabled", label: t("nodemgt.col_enabled"), render: (row) => <EnableSwitch checked={row.enabled !== false} onChange={(next) => void toggleRowEnabled("outbound", row, next)} /> },
                 {
                   key: "actions",
@@ -6612,35 +6636,25 @@ export default function PlusAdminPage() {
               placeholder={t("nodemgt.outbound_import_placeholder")}
               helper={t("nodemgt.outbound_import_help")}
             />
-            {!sheet.form.id ? (
-              <MultiSelectField
-                label={t("nodemgt.col_node")}
-                value={sheetOutboundNodes}
-                onChange={(nextNodes) =>
-                  setForm({
-                    node_uuid: nextNodes[0] || "",
-                    node_uuids: nextNodes.join(","),
-                    ...(nextNodes.length > 1 ? { via_outbound: "" } : {}),
-                  })
-                }
-                options={nodeOptions}
-                helper={
-                  isMultiNodeOutbound
-                    ? `已选择 ${sheetOutboundNodes.length} 台服务器：保存时将在每台服务器上分别创建该出站`
-                    : undefined
-                }
-                emptyLabel={t("nodemgt.no_nodes")}
-                searchable
-              />
-            ) : (
-              <SelectField
-                label={t("nodemgt.col_node")}
-                value={sheet.form.node_uuid}
-                onChange={(value) => setForm({ node_uuid: value })}
-                options={nodeOptions.length ? nodeOptions : [{ value: "", label: t("nodemgt.no_nodes") }]}
-                searchable
-              />
-            )}
+            <MultiSelectField
+              label={t("nodemgt.col_node")}
+              value={sheetOutboundNodes}
+              onChange={(nextNodes) =>
+                setForm({
+                  node_uuid: nextNodes[0] || "",
+                  node_uuids: nextNodes.join(","),
+                  ...(nextNodes.length > 1 ? { via_outbound: "" } : {}),
+                })
+              }
+              options={nodeOptions}
+              helper={
+                isMultiNodeOutbound
+                  ? `已选择 ${sheetOutboundNodes.length} 台服务器：该出站原生同步到所选全部服务器`
+                  : t("nodemgt.node_help")
+              }
+              emptyLabel={t("nodemgt.no_nodes")}
+              searchable
+            />
             <Field label={t("nodemgt.outbound_tag")} value={sheet.form.name} onChange={(value) => setForm({ name: value })} helper={t("nodemgt.outbound_tag_help")} />
             <TwoCol>
               <SelectField
@@ -6833,38 +6847,22 @@ export default function PlusAdminPage() {
                     nextNodes.push(uuid);
                   }
                 }
-                const prevSingle = routeSingleNode;
-                const nextSingle = nextNodes.length === 1 ? nextNodes[0] : "";
-                const keepBuiltin = sheet.form.outbound_id === "direct" || sheet.form.outbound_id === "block";
-                if (nextNodes.length > 1) {
-                  setForm({
-                    inbound_ids: nextInbounds.join(","),
-                    inbound_id: nextInbounds[0] || "",
-                    node_uuids: nextNodes.join(","),
-                    node_uuid: nextNodes[0] || "",
-                    strategy: "none",
-                    outbound_id: keepBuiltin ? sheet.form.outbound_id : "",
-                    backup_id: "",
-                    fallback_direct: "false",
-                  });
-                } else if (nextSingle && nextSingle !== prevSingle) {
-                  setForm({
-                    inbound_ids: nextInbounds.join(","),
-                    inbound_id: nextInbounds[0] || "",
-                    node_uuids: nextNodes.join(","),
-                    node_uuid: nextSingle,
-                    outbound_id: keepBuiltin ? sheet.form.outbound_id : "",
-                    backup_id: "",
-                  });
-                } else if (nextInbounds.length === 0) {
+                const outboundStillValid = (id: string) => {
+                  if (!id || id === "direct" || id === "block") return true;
+                  const ob = outboundById.get(id);
+                  if (!ob || nextNodes.length === 0) return false;
+                  const obNodes = new Set(outboundNodeUUIDs(ob));
+                  return nextNodes.every((uuid) => obNodes.has(uuid));
+                };
+                const nextOutboundId = outboundStillValid(sheet.form.outbound_id) ? sheet.form.outbound_id : "";
+                const nextBackupId = outboundStillValid(sheet.form.backup_id) ? sheet.form.backup_id : "";
+                if (nextInbounds.length === 0) {
                   setForm({
                     inbound_ids: "",
                     inbound_id: "",
                     ...(sheet.form.id ? {} : { node_uuids: "", node_uuid: "" }),
-                    strategy: "none",
-                    outbound_id: keepBuiltin ? sheet.form.outbound_id : "",
-                    backup_id: "",
-                    fallback_direct: "false",
+                    outbound_id: nextOutboundId,
+                    backup_id: nextBackupId,
                   });
                 } else {
                   setForm({
@@ -6872,6 +6870,8 @@ export default function PlusAdminPage() {
                     inbound_id: nextInbounds[0] || "",
                     node_uuids: nextNodes.join(","),
                     node_uuid: nextNodes[0] || "",
+                    outbound_id: nextOutboundId,
+                    backup_id: nextBackupId,
                   });
                 }
               }}
@@ -6882,13 +6882,13 @@ export default function PlusAdminPage() {
                     ? `当前为旧版全入站规则（服务器：${sheetRouteNodes.map((id) => nodeName(id)).join("、")}），可直接多选具体入站替换`
                     : "请选择一个或多个入站（支持跨服务器多选，含虚拟入站）"
                   : isMultiNodeRoute
-                    ? `已跨 ${sheetRouteNodes.length} 台服务器（${sheetRouteNodes.map((id) => nodeName(id)).join("、")}）：出站仅支持直连或阻断`
+                    ? `已跨 ${sheetRouteNodes.length} 台服务器（${sheetRouteNodes.map((id) => nodeName(id)).join("、")}）：出站支持直连、阻断及覆盖这些服务器的共享出站`
                     : `所属服务器：${nodeName(sheetRouteNodes[0])}（支持该服务器自定义出站与容灾）`
               }
               emptyLabel={t("nodemgt.no_inbounds")}
               searchable
             />
-            {!isMultiNodeRoute && routeSingleNode ? (
+            {sheetRouteNodes.length > 0 ? (
             <SelectField
               label={t("nodemgt.chain_strategy")}
               value={chainStrategyOf(sheet.form.strategy) === "failover" ? "failover" : "none"}
@@ -6901,17 +6901,17 @@ export default function PlusAdminPage() {
             />
             ) : null}
             <SelectField
-              label={t(!isMultiNodeRoute && routeSingleNode && chainStrategyOf(sheet.form.strategy) === "failover" ? "nodemgt.route_primary" : "nodemgt.col_outbound")}
+              label={t(sheetRouteNodes.length > 0 && chainStrategyOf(sheet.form.strategy) === "failover" ? "nodemgt.route_primary" : "nodemgt.col_outbound")}
               value={sheet.form.outbound_id}
               onChange={(value) => setForm({
                 outbound_id: value,
                 backup_id: sheet.form.backup_id === value ? "" : sheet.form.backup_id,
               })}
               options={routeOutboundChoices}
-              helper={t(!isMultiNodeRoute && routeSingleNode && chainStrategyOf(sheet.form.strategy) === "failover" ? "nodemgt.route_primary_help" : "nodemgt.route_outbound_help")}
+              helper={t(sheetRouteNodes.length > 0 && chainStrategyOf(sheet.form.strategy) === "failover" ? "nodemgt.route_primary_help" : "nodemgt.route_outbound_help")}
               searchable
             />
-            {!isMultiNodeRoute && routeSingleNode && chainStrategyOf(sheet.form.strategy) === "failover" ? (
+            {sheetRouteNodes.length > 0 && chainStrategyOf(sheet.form.strategy) === "failover" ? (
             <SelectField
               label={t("nodemgt.route_backup")}
               value={sheet.form.backup_id}
@@ -6921,7 +6921,7 @@ export default function PlusAdminPage() {
               searchable
             />
             ) : null}
-            {!isMultiNodeRoute && routeSingleNode && routeShowsFallback(sheet.form) ? (
+            {sheetRouteNodes.length > 0 && routeShowsFallback(sheet.form) ? (
             <SheetSwitch
               title={t("nodemgt.chain_fallback_direct")}
               description={t("nodemgt.route_fallback_direct_help")}

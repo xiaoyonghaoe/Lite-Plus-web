@@ -406,7 +406,7 @@ export function nodemgtWarningMessage(
 export function outboundTagConflict(
   name: string,
   nodeUUID: string,
-  rows: { id?: string; name?: string; node_uuid?: string }[] = [],
+  rows: { id?: string; name?: string; node_uuid?: string; node_uuids?: string[] }[] = [],
   selfID = "",
 ) {
   const tag = String(name || "").trim();
@@ -414,12 +414,14 @@ export function outboundTagConflict(
   if (!tag) return "";
   if (/^(direct|block)$/i.test(tag)) return "reserved";
   if (!node) return "";
-  const hit = rows.some(
-    (row) =>
-      String(row?.node_uuid || "") === node &&
-      String(row?.name || "").trim() === tag &&
-      String(row?.id || "") !== String(selfID || ""),
-  );
+  const hit = rows.some((row) => {
+    if (String(row?.id || "") === String(selfID || "")) return false;
+    if (String(row?.name || "").trim() !== tag) return false;
+    const nodes = Array.isArray(row?.node_uuids) && row.node_uuids.length
+      ? row.node_uuids.map((id) => String(id || ""))
+      : [String(row?.node_uuid || "")];
+    return nodes.includes(node);
+  });
   return hit ? "duplicate" : "";
 }
 
