@@ -1,7 +1,6 @@
 import AppBar from "@mui/material/AppBar";
 import Avatar from "@mui/material/Avatar";
 import Box from "@mui/material/Box";
-import Chip from "@mui/material/Chip";
 import IconButton from "@mui/material/IconButton";
 import Menu from "@mui/material/Menu";
 import MenuItem from "@mui/material/MenuItem";
@@ -22,15 +21,13 @@ import { ChromeIconButton, LanguageMenu, ThemeMenu } from "./ChromeActions";
 type AdminTopbarProps = {
   isMobile: boolean;
   onOpenNav: () => void;
-  updateAvailable: boolean;
-  onOpenUpdate: () => void;
+  updateAvailable?: boolean;
+  onOpenUpdate?: () => void;
 };
 
 export default function AdminTopbar({
   isMobile,
   onOpenNav,
-  updateAvailable,
-  onOpenUpdate,
 }: AdminTopbarProps) {
   const { t } = useTranslation();
   const { account } = useAccount();
@@ -73,21 +70,6 @@ export default function AdminTopbar({
         ) : null}
         <Box sx={{ flex: 1 }} />
         <Stack direction="row" spacing={0.25} sx={{ alignItems: "center" }}>
-          {updateAvailable ? (
-            <Chip
-              data-testid="admin-update-button"
-              clickable
-              color="error"
-              size="small"
-              label={t("common.update_available")}
-              onClick={onOpenUpdate}
-              sx={{
-                height: 32,
-                mr: 0.75,
-                fontWeight: 700,
-              }}
-            />
-          ) : null}
           <LanguageMenu />
           <ThemeMenu />
           <IconButton

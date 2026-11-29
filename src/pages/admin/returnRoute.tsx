@@ -15,6 +15,7 @@ import AdminMultiSelect from "@/components/admin/AdminMultiSelect";
 import { AdminMobileCardStack, AdminMobileListCard } from "@/components/admin/AdminMobileListCard";
 import {
   AdminPagination,
+  useAdminPagination,
 } from "@/components/admin/AdminPagination";
 import { useAdminDefaultPageSize } from "@/hooks/useAdminDefaultPageSize";
 import { useIsMobile } from "@/hooks/use-mobile";
@@ -43,6 +44,8 @@ import MenuItem from "@mui/material/MenuItem";
 import Stack from "@mui/material/Stack";
 import {
   Table,
+  TableBody,
+  TableCell,
   TableHead,
   TableHeader,
   TableRow,
@@ -56,15 +59,19 @@ import {
   Copy,
   Layers3,
   ListChecks,
+  MoreHorizontal,
   Pencil,
   Play,
   Plus,
   RefreshCw,
   Route,
+  Server,
   Trash2,
   Upload,
   X,
 } from "@/components/admin/muiIcons";
+import Flag from "@/components/Flag";
+import { Selector } from "@/components/Selector";
 import { toast } from "sonner";
 import { useTranslation } from "react-i18next";
 import i18n from "@/i18n/config";
@@ -76,7 +83,7 @@ import { useNodeDetails } from "@/contexts/NodeDetailsContext";
 import { useAccount } from "@/contexts/AccountContext";
 import { usePingTask, type PingTask as LatencyPingTask } from "@/contexts/PingTaskContext";
 
-const RETURN_ROUTE_TABS = ["tasks", "records", "templates", "rules"] as const;
+const RETURN_ROUTE_TABS = ["tasks", "servers", "records", "templates", "rules"] as const;
 
 type Task = {
   id?: number;
@@ -1656,7 +1663,7 @@ function ReturnRouteContent() {
   const defaultPageSize = useAdminDefaultPageSize();
   const { nodeDetail, isLoading: nodesLoading } = useNodeDetails();
   const nodes = useMemo(
-    () => (Array.isArray(nodeDetail) ? nodeDetail.map((node) => ({ uuid: node.uuid, name: node.name })) : []),
+    () => (Array.isArray(nodeDetail) ? nodeDetail.map((node) => ({ uuid: node.uuid, name: node.name, region: node.region })) : []),
     [nodeDetail],
   );
   const [activeTab, setActiveTab] = useAdminTabParam(
@@ -1703,6 +1710,10 @@ function ReturnRouteContent() {
   const [rulesBusy, setRulesBusy] = useState<"reload" | "refresh" | "upload" | "">("");
   const [templates, setTemplates] = useState<Template[]>([]);
   const [templatesReady, setTemplatesReady] = useState(false);
+  const [serverOverview, setServerOverview] = useState<{ tasks: Task[]; statuses: Status[] }>({ tasks: [], statuses: [] });
+  const [serverLoading, setServerLoading] = useState(false);
+  const [serverReady, setServerReady] = useState(false);
+  const [serverSearch, setServerSearch] = useState("");
   const [templateQuery, setTemplateQuery] = useState<TemplateFilterQuery>({
     keyword: "",
     carriers: [],
@@ -1796,6 +1807,22 @@ function ReturnRouteContent() {
     }
   }, []);
 
+  const loadServerOverview = useCallback(async (quiet = false) => {
+    if (!quiet) setServerLoading(true);
+    try {
+      const data = await request("/");
+      setServerOverview({
+        tasks: Array.isArray(data?.tasks) ? data.tasks : [],
+        statuses: Array.isArray(data?.statuses) ? data.statuses : [],
+      });
+    } catch (error) {
+      if (!quiet) toast.error(error instanceof Error ? error.message : tr("toast.tasks_failed", "任务加载失败"));
+    } finally {
+      setServerReady(true);
+      if (!quiet) setServerLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     loadSummary();
   }, [loadSummary]);
@@ -1829,6 +1856,13 @@ function ReturnRouteContent() {
   }, [activeTab, loadRules]);
 
   useEffect(() => {
+    if (activeTab === "servers") {
+      loadServerOverview();
+      loadTemplates(true);
+    }
+  }, [activeTab, loadServerOverview, loadTemplates]);
+
+  useEffect(() => {
     if (activeTab === "templates") loadTemplates();
     else if (activeTab === "tasks") loadTemplates(true);
   }, [activeTab, loadTemplates]);
@@ -1836,6 +1870,7 @@ function ReturnRouteContent() {
   useVisibleInterval(() => {
     loadSummary(true);
     if (activeTab === "tasks") loadTasks(true);
+    else if (activeTab === "servers") loadServerOverview(true);
     else if (activeTab === "records") loadRecords(true);
     else if (activeTab === "templates") loadTemplates(true);
     else loadRules(true);
@@ -1931,6 +1966,7 @@ function ReturnRouteContent() {
     loadSummary(true);
     if (taskQuery.page === 1) loadTasks();
     else updateTaskQuery({ page: 1 });
+    if (serverReady || activeTab === "servers") loadServerOverview(true);
   };
 
   const probeTimersRef = useRef<Set<number>>(new Set());
@@ -2062,11 +2098,13 @@ function ReturnRouteContent() {
   const tabReady =
     activeTab === "tasks"
       ? !taskLoading
-      : activeTab === "records"
-        ? recordsReady
-        : activeTab === "templates"
-          ? templatesReady
-          : rulesReady;
+      : activeTab === "servers"
+        ? serverReady
+        : activeTab === "records"
+          ? recordsReady
+          : activeTab === "templates"
+            ? templatesReady
+            : rulesReady;
   const displayTab = useHeldTab(activeTab, tabReady);
   const routePending = summaryLoading || !tabReady;
 
@@ -2098,6 +2136,9 @@ function ReturnRouteContent() {
           <Tabs.List>
             <Tabs.Trigger value="tasks">
               <AdminTabLabel icon={<Route size={18} />}>{tr("tab.tasks", "监测任务")}</AdminTabLabel>
+            </Tabs.Trigger>
+            <Tabs.Trigger value="servers">
+              <AdminTabLabel icon={<Server size={18} />}>{tr("tab.servers", "服务器视图")}</AdminTabLabel>
             </Tabs.Trigger>
             <Tabs.Trigger value="records">
               <AdminTabLabel icon={<History size={18} />}>{tr("tab.records", "监测记录")}</AdminTabLabel>
@@ -2301,6 +2342,52 @@ function ReturnRouteContent() {
                     showSummary={false}
                   />
                 </>
+              )}
+            </AdminListShell>
+          </Tabs.Content>
+
+          <Tabs.Content value="servers" className="admin-tab-panel">
+            <AdminListShell>
+              <AdminListFiltersBar>
+                <Stack
+                  direction="row"
+                  spacing={1.5}
+                  useFlexGap
+                  sx={{ flexWrap: "wrap", alignItems: "center" }}
+                >
+                  <AdminListSearch
+                    value={serverSearch}
+                    onChange={setServerSearch}
+                    placeholder={tr("filter.search_servers", "搜索服务器、回程任务或预期线路")}
+                  />
+                  <Stack direction="row" spacing={1} sx={{ flexShrink: 0, alignItems: "center" }}>
+                    <RouteTaskDialog nodes={nodes} templates={templates} onSaved={refreshTasksAfterChange}>
+                      <MuiButton variant="contained" startIcon={<Plus size={16} />} sx={ADMIN_LIST_ACTION_SX}>
+                        {tr("filter.new_task", "新建任务")}
+                      </MuiButton>
+                    </RouteTaskDialog>
+                  </Stack>
+                </Stack>
+              </AdminListFiltersBar>
+              {serverLoading && !serverReady ? (
+                <div className="km-admin-list-empty"><Loading text="" /></div>
+              ) : (
+                <ReturnRouteServerView
+                  nodes={nodes}
+                  tasks={serverOverview.tasks}
+                  statuses={serverOverview.statuses}
+                  templates={templates}
+                  probingTasks={probingTasks}
+                  search={serverSearch}
+                  isMobile={isMobile}
+                  onRunNow={runNow}
+                  onRemove={remove}
+                  onChanged={() => {
+                    loadSummary(true);
+                    loadServerOverview(true);
+                    loadTasks(true);
+                  }}
+                />
               )}
             </AdminListShell>
           </Tabs.Content>
@@ -3050,6 +3137,403 @@ function ReturnRouteRuleRow({
       <td data-label="ASN" className="p-3">{asnValue}</td>
       <td data-label={tr("col.manual_prefixes", "人工网段特征")} className="p-3">{prefixValue}</td>
     </tr>
+  );
+}
+
+function returnRouteSlotKey(item: {
+  carrier: string;
+  target: string;
+  expected_line: string;
+  ip_version: number;
+}) {
+  return [
+    String(item.carrier || "").trim().toLowerCase(),
+    String(item.target || "").trim().toLowerCase(),
+    String(item.expected_line || "").trim().toUpperCase(),
+    Number(item.ip_version) === 6 ? "6" : "4",
+  ].join("|");
+}
+
+function ReturnRouteServerView({
+  nodes,
+  tasks,
+  statuses,
+  templates,
+  probingTasks,
+  search,
+  isMobile,
+  onRunNow,
+  onRemove,
+  onChanged,
+}: {
+  nodes: Array<{ uuid: string; name: string; region?: string }>;
+  tasks: Task[];
+  statuses: Status[];
+  templates: Template[];
+  probingTasks: Set<number>;
+  search: string;
+  isMobile: boolean;
+  onRunNow: (id?: number) => void;
+  onRemove: (task: Task) => void;
+  onChanged: () => void;
+}) {
+  const { t } = useTranslation();
+  const statusByTaskId = useMemo(
+    () => new Map(statuses.map((item) => [item.task_id, item])),
+    [statuses],
+  );
+  const tasksByNode = useMemo(() => {
+    const map = new Map<string, Task[]>();
+    for (const task of tasks) {
+      const key = String(task.client || "").toLowerCase();
+      const list = map.get(key) || [];
+      list.push(task);
+      map.set(key, list);
+    }
+    return map;
+  }, [tasks]);
+  const filteredNodes = useMemo(() => {
+    const keyword = search.trim().toLowerCase();
+    if (!keyword) return nodes;
+    return nodes.filter((node) => {
+      if (String(node.name || "").toLowerCase().includes(keyword)) return true;
+      const owned = tasksByNode.get(node.uuid.toLowerCase()) || [];
+      return owned.some((task) =>
+        [
+          task.name,
+          task.target,
+          task.expected_line,
+          carrierNames()[task.carrier],
+          statusByTaskId.get(task.id || 0)?.current_line,
+        ].some((value) => String(value || "").toLowerCase().includes(keyword)),
+      );
+    });
+  }, [nodes, search, statusByTaskId, tasksByNode]);
+
+  const { page, setPage, pageItems, pageSize, setPageSize } = useAdminPagination(filteredNodes);
+  useEffect(() => setPage(1), [search, setPage]);
+
+  if (filteredNodes.length === 0) {
+    return (
+      <div className="km-admin-list-empty">
+        {search.trim() ? tr("empty.no_matching_tasks", "没有符合条件的服务器") : tr("empty.no_servers", "暂无服务器")}
+      </div>
+    );
+  }
+
+  return (
+    <>
+      {isMobile ? (
+        <AdminMobileCardStack>
+          {pageItems.map((node) => (
+            <ReturnRouteServerRow
+              key={node.uuid}
+              node={node}
+              nodes={nodes}
+              ownedTasks={tasksByNode.get(node.uuid.toLowerCase()) || []}
+              statusByTaskId={statusByTaskId}
+              templates={templates}
+              probingTasks={probingTasks}
+              asCard
+              onRunNow={onRunNow}
+              onRemove={onRemove}
+              onChanged={onChanged}
+            />
+          ))}
+        </AdminMobileCardStack>
+      ) : (
+        <div className="admin-responsive-table-wrap min-w-0 overflow-hidden">
+          <Table container={false} className="admin-responsive-table table-fixed w-full min-w-0">
+            <TableHeader>
+              <TableRow>
+                <TableHead className="w-[22%]">{t("common.server", "服务器")}</TableHead>
+                <TableHead className="max-w-0">{tr("tab.tasks", "监测任务")}</TableHead>
+                <TableHead className="w-[56px]">{t("common.action", "操作")}</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {pageItems.map((node) => (
+                <ReturnRouteServerRow
+                  key={node.uuid}
+                  node={node}
+                  nodes={nodes}
+                  ownedTasks={tasksByNode.get(node.uuid.toLowerCase()) || []}
+                  statusByTaskId={statusByTaskId}
+                  templates={templates}
+                  probingTasks={probingTasks}
+                  onRunNow={onRunNow}
+                  onRemove={onRemove}
+                  onChanged={onChanged}
+                />
+              ))}
+            </TableBody>
+          </Table>
+        </div>
+      )}
+      <AdminPagination
+        page={page}
+        total={filteredNodes.length}
+        pageSize={pageSize}
+        onPageChange={setPage}
+        onPageSizeChange={setPageSize}
+        summary={false}
+      />
+    </>
+  );
+}
+
+function ReturnRouteServerRow({
+  node,
+  nodes,
+  ownedTasks,
+  statusByTaskId,
+  templates,
+  probingTasks,
+  asCard = false,
+  onRunNow,
+  onRemove,
+  onChanged,
+}: {
+  node: { uuid: string; name: string; region?: string };
+  nodes: Array<{ uuid: string; name: string; region?: string }>;
+  ownedTasks: Task[];
+  statusByTaskId: Map<number, Status>;
+  templates: Template[];
+  probingTasks: Set<number>;
+  asCard?: boolean;
+  onRunNow: (id?: number) => void;
+  onRemove: (task: Task) => void;
+  onChanged: () => void;
+}) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  const ownedBySlot = useMemo(() => {
+    const map = new Map<string, Task>();
+    for (const task of ownedTasks) {
+      map.set(returnRouteSlotKey(task), task);
+    }
+    return map;
+  }, [ownedTasks]);
+
+  const initialTemplateIds = useMemo(
+    () =>
+      templates
+        .filter((tpl) => tpl.id !== undefined && ownedBySlot.has(returnRouteSlotKey(tpl)))
+        .map((tpl) => String(tpl.id)),
+    [ownedBySlot, templates],
+  );
+
+  const [selectedTemplateIds, setSelectedTemplateIds] = useState<string[]>(initialTemplateIds);
+
+  useEffect(() => {
+    if (open) {
+      setSelectedTemplateIds(initialTemplateIds);
+    }
+  }, [initialTemplateIds, open]);
+
+  const handleSaveTemplates = async () => {
+    const before = new Set(initialTemplateIds);
+    const after = new Set(selectedTemplateIds);
+    const toAdd = templates
+      .filter((tpl) => tpl.id !== undefined && after.has(String(tpl.id)) && !before.has(String(tpl.id)))
+      .map((tpl) => tpl.id as number);
+    const toRemoveIds = templates
+      .filter((tpl) => tpl.id !== undefined && before.has(String(tpl.id)) && !after.has(String(tpl.id)))
+      .map((tpl) => ownedBySlot.get(returnRouteSlotKey(tpl))?.id)
+      .filter((id): id is number => typeof id === "number" && id > 0);
+
+    if (toAdd.length === 0 && toRemoveIds.length === 0) {
+      setOpen(false);
+      return;
+    }
+
+    setSaving(true);
+    try {
+      if (toAdd.length > 0) {
+        await request("/templates/apply", { template_ids: toAdd, clients: [node.uuid] });
+      }
+      if (toRemoveIds.length > 0) {
+        await request("/delete", { ids: toRemoveIds });
+      }
+      toast.success(t("common.updated_successfully", "更新成功"));
+      setOpen(false);
+      onChanged();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : t("common.error", "操作失败"));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const badgeToneFor = (task: Task): "green" | "red" | "amber" | "blue" | "gray" => {
+    if (!task.enabled) return "gray";
+    if (probingTasks.has(task.id || 0)) return "blue";
+    const st = statusByTaskId.get(task.id || 0);
+    if (!st || !st.current_line) return "gray";
+    if (st.state === "switched") return "red";
+    if (st.state === "healthy") return "green";
+    return "amber";
+  };
+
+  const taskSummaryContent = ownedTasks.length > 0 ? (
+    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+      {ownedTasks.map((task) => {
+        const st = statusByTaskId.get(task.id || 0);
+        const lineText = st?.current_line
+          ? st.current_line === task.expected_line
+            ? st.current_line
+            : `${st.current_line} (预期 ${task.expected_line})`
+          : task.expected_line;
+        const versionTag = Number(task.ip_version) === 6 ? "V6" : "V4";
+        return (
+          <Tooltip
+            key={task.id}
+            content={`${task.name} · ${task.target} · ${tr("row.current", "当前 ")}${st?.current_line || "-"} / ${tr("row.expected", "预期 {{line}}", { line: task.expected_line })}`}
+          >
+            <span>
+              <Badge color={badgeToneFor(task)} variant="soft">
+                {carrierShortName(task.carrier)} {versionTag} · {lineText}
+              </Badge>
+            </span>
+          </Tooltip>
+        );
+      })}
+    </div>
+  ) : (
+    <span className="text-muted-foreground">{t("common.none", "无")}</span>
+  );
+
+  const serverManageDialog = (
+    <Dialog.Root open={open} onOpenChange={setOpen}>
+      <Dialog.Trigger>
+        <IconButton variant="ghost" className="shrink-0">
+          <MoreHorizontal size={16} />
+        </IconButton>
+      </Dialog.Trigger>
+      <AppDialogContent maxWidth="540px">
+        <Dialog.Title>
+          {t("common.server", "服务器")} - {node.name}
+        </Dialog.Title>
+        {templates.length > 0 ? (
+          <div className="mt-2">
+            <Text size="2" color="gray" className="mb-1.5 block">
+              {tr("server_view.template_bind_hint", "勾选模板以快速为该服务器绑定或解绑回程监测任务")}
+            </Text>
+            <Selector
+              value={selectedTemplateIds}
+              onChange={setSelectedTemplateIds}
+              items={templates.filter((tpl) => tpl.id !== undefined)}
+              getId={(tpl) => String(tpl.id)}
+              getLabel={(tpl) => (
+                <span className="text-sm">
+                  {tpl.name}
+                  <span className="ml-2 text-xs text-gray-500">
+                    {carrierShortName(tpl.carrier)} · IPv{tpl.ip_version} · {tpl.expected_line}
+                  </span>
+                </span>
+              )}
+              headerLabel={tr("tab.templates", "模板")}
+              searchPlaceholder={t("common.search", "搜索")}
+              filterItem={(item, keyword) =>
+                [item.name, item.target, item.expected_line, carrierShortName(item.carrier)]
+                  .join(" ")
+                  .toLowerCase()
+                  .includes(keyword.toLowerCase())
+              }
+            />
+          </div>
+        ) : (
+          <Text size="2" color="gray" className="mt-2 block">
+            {tr("server_view.no_templates", "暂无模板，可先在“模板”页创建模板，或直接新建单节点任务。")}
+          </Text>
+        )}
+
+        {ownedTasks.length > 0 ? (
+          <div className="mt-4">
+            <Text size="2" weight="medium" className="mb-2 block">
+              {tr("server_view.bound_tasks", "当前已绑定任务 ({{count}})", { count: ownedTasks.length })}
+            </Text>
+            <div className="max-h-52 space-y-1.5 overflow-y-auto pr-1">
+              {ownedTasks.map((task) => {
+                const st = statusByTaskId.get(task.id || 0);
+                return (
+                  <div
+                    key={task.id}
+                    className="flex items-center justify-between gap-2 rounded-md border border-gray-200 px-2.5 py-1.5 text-sm dark:border-gray-800"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate font-medium" title={task.name}>{task.name}</div>
+                      <div className="truncate text-xs text-gray-500">
+                        {carrierShortName(task.carrier)} · IPv{task.ip_version} · {st?.current_line || "-"} / {task.expected_line}
+                      </div>
+                    </div>
+                    <Flex gap="1" align="center" className="shrink-0">
+                      <Tooltip content={tr("action.probe_now", "立即探测")}>
+                        <IconButton size="1" variant="ghost" onClick={() => onRunNow(task.id)}>
+                          <Play size={14} />
+                        </IconButton>
+                      </Tooltip>
+                      <RouteTaskDialog task={task} nodes={nodes} templates={templates} onSaved={onChanged}>
+                        <IconButton size="1" variant="ghost">
+                          <Pencil size={14} />
+                        </IconButton>
+                      </RouteTaskDialog>
+                      <IconButton size="1" variant="ghost" color="red" onClick={() => onRemove(task)}>
+                        <Trash2 size={14} />
+                      </IconButton>
+                    </Flex>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        ) : null}
+
+        <Flex gap="2" justify="end" className="mt-4">
+          <Dialog.Close>
+            <Button variant="soft" color="gray" type="button" onClick={() => setOpen(false)}>
+              {t("common.cancel", "取消")}
+            </Button>
+          </Dialog.Close>
+          {templates.length > 0 ? (
+            <Button onClick={() => void handleSaveTemplates()} disabled={saving}>
+              {t("common.save", "保存")}
+            </Button>
+          ) : null}
+        </Flex>
+      </AppDialogContent>
+    </Dialog.Root>
+  );
+
+  if (asCard) {
+    return (
+      <AdminMobileListCard
+        title={
+          <span className="inline-flex min-w-0 items-center gap-2">
+            {node.region ? <Flag flag={node.region} /> : <Server size={15} className="shrink-0 text-muted-foreground" />}
+            <span className="truncate">{node.name}</span>
+          </span>
+        }
+        actions={serverManageDialog}
+        cells={[[tr("tab.tasks", "监测任务"), taskSummaryContent]]}
+      />
+    );
+  }
+
+  return (
+    <TableRow>
+      <TableCell className="w-[22%] max-w-0 font-medium">
+        <div className="flex min-w-0 items-center gap-2">
+          {node.region ? <Flag flag={node.region} /> : <Server size={15} className="shrink-0 text-muted-foreground" />}
+          <span className="min-w-0 truncate" title={node.name}>{node.name}</span>
+          <span className="shrink-0 text-xs text-muted-foreground">({ownedTasks.length})</span>
+        </div>
+      </TableCell>
+      <TableCell className="max-w-0">{taskSummaryContent}</TableCell>
+      <TableCell className="w-[56px] whitespace-nowrap">{serverManageDialog}</TableCell>
+    </TableRow>
   );
 }
 

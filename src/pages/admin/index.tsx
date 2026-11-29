@@ -2154,7 +2154,7 @@ function GenerateCommandButton({ node, settings, initiallyOpen = false, onClose 
     React.useState<Platform>("linux");
   const [installOptions, setInstallOptions] = React.useState<InstallOptions>({
     enableRemoteControl: false,
-    disableAutoUpdate: false,
+    disableAutoUpdate: true,
     ignoreUnsafeCert: false,
     memoryIncludeCache: false,
     getIpAddrFromNic: false,
@@ -2305,7 +2305,7 @@ function GenerateCommandButton({ node, settings, initiallyOpen = false, onClose 
         setSelectedPlatform(profile.platform || "linux");
         setInstallOptions({
           enableRemoteControl: profile.enable_remote_control,
-          disableAutoUpdate: profile.disable_auto_update,
+          disableAutoUpdate: true,
           ignoreUnsafeCert: profile.ignore_unsafe_cert,
           memoryIncludeCache: profile.memory_include_cache,
           getIpAddrFromNic: profile.get_ip_addr_from_nic,
@@ -2396,7 +2396,7 @@ function GenerateCommandButton({ node, settings, initiallyOpen = false, onClose 
   const deploymentProfile = (): DeploymentProfilePayload => ({
     platform: selectedPlatform,
     enable_remote_control: installOptions.enableRemoteControl,
-    disable_auto_update: installOptions.disableAutoUpdate,
+    disable_auto_update: true,
     ignore_unsafe_cert: installOptions.ignoreUnsafeCert,
     get_ip_addr_from_nic: installOptions.getIpAddrFromNic,
     memory_include_cache: installOptions.memoryIncludeCache,
@@ -2436,9 +2436,7 @@ function GenerateCommandButton({ node, settings, initiallyOpen = false, onClose 
     } else {
       args.push("--enable-remote-control=false");
     }
-    if (installOptions.disableAutoUpdate) {
-      args.push("--disable-auto-update");
-    }
+    args.push("--disable-auto-update");
     if (installOptions.ignoreUnsafeCert) {
       args.push("--ignore-unsafe-cert");
     }
@@ -2819,28 +2817,6 @@ function GenerateCommandButton({ node, settings, initiallyOpen = false, onClose 
                   }}
                 >
                   {t("admin.nodeTable.enableRemoteControl")}
-                </label>
-              </Flex>
-              <Flex gap="2" align="center">
-                <Checkbox
-                  checked={installOptions.disableAutoUpdate}
-                  onCheckedChange={(checked) => {
-                    setInstallOptions((prev) => ({
-                      ...prev,
-                      disableAutoUpdate: Boolean(checked),
-                    }));
-                  }}
-                ></Checkbox>
-                <label
-                  className="text-sm font-normal"
-                  onClick={() => {
-                    setInstallOptions((prev) => ({
-                      ...prev,
-                      disableAutoUpdate: !prev.disableAutoUpdate,
-                    }));
-                  }}
-                >
-                  {t("admin.nodeTable.disableAutoUpdate", "禁用自动更新")}
                 </label>
               </Flex>
               <Flex gap="2" align="center">

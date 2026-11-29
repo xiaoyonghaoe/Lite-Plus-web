@@ -77,13 +77,10 @@ export function useAdminShell() {
     [extraMenuItems],
   );
 
-  const currentVersion = previewUpdate
-    ? "2.2.2"
-    : (publicInfo as { version?: string } | undefined)?.version ||
-      versionInfo?.version;
-  const currentReleaseURL = currentVersion
-    ? `https://github.com/nuomiiiii/Lite-Plus/releases/tag/${encodeURIComponent(currentVersion)}`
-    : undefined;
+  const currentVersion =
+    (publicInfo as { version?: string } | undefined)?.version ||
+    versionInfo?.version;
+  const currentReleaseURL = undefined;
 
   useEffect(() => {
     document.documentElement.dataset.reduceMotion = reduceMotion
@@ -248,79 +245,19 @@ export function useAdminShell() {
     void fetchVersionInfo();
   }, [call, previewUpdate]);
 
-  useEffect(() => {
-    if (previewUpdate) {
-      return;
-    }
-    if (versionInfo?.deployment !== "linux") {
-      setSelfUpdate(null);
-      return;
-    }
-    let ignore = false;
-    call("admin:getSelfUpdateStatus")
-      .then((status: SelfUpdateCapability) => {
-        if (!ignore) setSelfUpdate(status);
-      })
-      .catch((error) => {
-        console.warn("Failed to load self-update capability:", error);
-        if (!ignore) setSelfUpdate(null);
-      });
-    return () => {
-      ignore = true;
-    };
-  }, [call, previewUpdate, versionInfo?.deployment]);
-
-  useEffect(() => {
-    if (previewUpdate) return;
-    let ignore = false;
-    const current = (publicInfo as { version?: string } | undefined)?.version ||
-      versionInfo?.version;
-    const currentHash = versionInfo?.hash;
-    if (!current) return;
-    const storage = browserSessionStorage();
-
-    const applyReleases = (data: GithubReleaseInfo[]) => {
-      const valid = data
-        .filter((release) => !release.draft && !release.prerelease)
-        .filter((release) => isReleaseNewer(release, current, currentHash));
-      setReleasesSince(valid);
-      setLatestRelease(valid.length ? valid[0] : null);
-      setUpdateAvailable(valid.length > 0);
-    };
-
-    const cached = readGithubReleasesCache(storage);
-    if (cached) applyReleases(cached);
-
-    const stop = scheduleIdleGithubReleasesLoad({
-      load: async () => {
-        try {
-          const data = await fetchGithubReleases();
-          if (ignore) return;
-          writeGithubReleasesCache(storage, data);
-          applyReleases(data);
-        } catch (error) {
-          console.warn("加载 GitHub 最新发布失败:", error);
-          if (!ignore && !cached) {
-            setLatestRelease(null);
-            setReleasesSince([]);
-            setUpdateAvailable(false);
-          }
-        }
-      },
-      timers: {
-        requestIdleCallback: window.requestIdleCallback?.bind(window),
-        cancelIdleCallback: window.cancelIdleCallback?.bind(window),
-        setTimeout: (callback, delay) =>
-          Number(globalThis.setTimeout(callback, delay)),
-        clearTimeout: (handle) => globalThis.clearTimeout(handle),
-      },
-    });
-
-    return () => {
-      ignore = true;
-      stop();
-    };
-  }, [publicInfo, versionInfo]);
+  // Fork has diverged from upstream; skip upstream GitHub release polling and self-update status checks.
+  void call;
+  void previewUpdate;
+  void setSelfUpdate;
+  void setLatestRelease;
+  void setReleasesSince;
+  void setUpdateAvailable;
+  void fetchGithubReleases;
+  void readGithubReleasesCache;
+  void scheduleIdleGithubReleasesLoad;
+  void writeGithubReleasesCache;
+  void browserSessionStorage;
+  void isReleaseNewer;
 
   const getAdminLinkTarget = (target: EventTarget | null) => {
     if (!(target instanceof Element)) return null;

@@ -867,19 +867,41 @@ function outboundForm(row?: any): FormMap {
   };
 }
 
+function routeNodeUUIDs(row?: any): string[] {
+  const raw = Array.isArray(row?.node_uuids)
+    ? row.node_uuids.map((id: any) => str(id)).filter(Boolean)
+    : csvIDs(str(row?.node_uuids));
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const id of raw) {
+    if (!seen.has(id)) {
+      seen.add(id);
+      out.push(id);
+    }
+  }
+  const primary = str(row?.node_uuid);
+  if (out.length === 0 && primary) {
+    out.push(primary);
+  }
+  return out;
+}
+
 function routeForm(row?: any): FormMap {
-  const strategy = chainStrategyOf(row?.strategy) === "failover" ? "failover" : "none";
-  const backupDirect = row?.backup_direct === true;
+  const nodeUUIDs = routeNodeUUIDs(row);
+  const isMulti = nodeUUIDs.length > 1;
+  const strategy = !isMulti && chainStrategyOf(row?.strategy) === "failover" ? "failover" : "none";
+  const backupDirect = !isMulti && row?.backup_direct === true;
   const backupId = strategy === "failover" ? (backupDirect ? "direct" : str(row?.backup_outbound_id)) : "";
   return {
     id: str(row?.id),
     name: str(row?.name),
-    node_uuid: str(row?.node_uuid),
-    inbound_id: str(row?.inbound_id),
+    node_uuid: nodeUUIDs[0] || "",
+    node_uuids: nodeUUIDs.join(","),
+    inbound_id: isMulti ? "" : str(row?.inbound_id),
     outbound_id: str(row?.outbound_id),
     strategy,
     backup_id: backupId,
-    fallback_direct: row?.fallback_direct === true ? "true" : "false",
+    fallback_direct: !isMulti && row?.fallback_direct === true ? "true" : "false",
     domain: str(row?.domain),
     ip: str(row?.ip),
     network: str(row?.network),
@@ -1188,17 +1210,20 @@ function outboundUpsertBody(form: FormMap) {
 }
 
 function routeUpsertBody(form: FormMap) {
-  const strategy = chainStrategyOf(form.strategy) === "failover" ? "failover" : "none";
+  const nodeUUIDs = csvIDs(form.node_uuids || form.node_uuid);
+  const isMulti = nodeUUIDs.length > 1;
+  const strategy = !isMulti && chainStrategyOf(form.strategy) === "failover" ? "failover" : "none";
   return {
     id: form.id || undefined,
-    node_uuid: form.node_uuid,
+    node_uuid: nodeUUIDs[0] || "",
+    node_uuids: nodeUUIDs,
     name: form.name,
-    inbound_id: form.inbound_id,
+    inbound_id: isMulti ? "" : form.inbound_id,
     outbound_id: form.outbound_id,
     backup_outbound_id: strategy === "failover" ? form.backup_id : "",
     strategy,
-    backup_direct: routeBackupDirect(form),
-    fallback_direct: routeShowsFallback(form) && form.fallback_direct === "true",
+    backup_direct: !isMulti && routeBackupDirect(form),
+    fallback_direct: !isMulti && routeShowsFallback(form) && form.fallback_direct === "true",
     domain: form.domain,
     ip: form.ip,
     network: form.network,
@@ -3049,10 +3074,15 @@ export default function PlusAdminPage() {
   const visibleRoutes = useMemo(
     () =>
       routes
-        .filter((row) => !chainManaged(row) && matchNode(row) && matchSearch(row, ["name", "domain"]))
+        .filter(
+          (row) =>
+            !chainManaged(row) &&
+            (nodeFilterSet.size === 0 || routeNodeUUIDs(row).some((id) => nodeFilterSet.has(id))) &&
+            matchSearch(row, ["name", "domain"]),
+        )
         .slice()
         .sort((a, b) => Number(a.priority || 0) - Number(b.priority || 0) || byCreatedAt(a, b)),
-    [matchNode, matchSearch, routes],
+    [matchSearch, nodeFilterSet, routes],
   );
   const visibleChains = useMemo(
     () =>
@@ -3086,8 +3116,12 @@ export default function PlusAdminPage() {
       }
     }
     for (const row of routes) {
-      if (row.enabled !== false && row.node_uuid && !sampleByNode.has(row.node_uuid)) {
-        sampleByNode.set(row.node_uuid, row);
+      if (row.enabled !== false) {
+        for (const uuid of routeNodeUUIDs(row)) {
+          if (!sampleByNode.has(uuid)) {
+            sampleByNode.set(uuid, row);
+          }
+        }
       }
     }
     return nodeOptions
@@ -3162,6 +3196,11 @@ export default function PlusAdminPage() {
   const sheetKind = sheet?.kind;
   const sheetId = sheet?.form.id || "";
   const sheetNode = sheet?.form.node_uuid || "";
+  const sheetRouteNodes = useMemo(
+    () => (sheetKind === "route" ? csvIDs(sheet?.form.node_uuids || sheet?.form.node_uuid || "") : []),
+    [sheet?.form.node_uuid, sheet?.form.node_uuids, sheetKind],
+  );
+  const isMultiNodeRoute = sheetKind === "route" && sheetRouteNodes.length > 1;
   const sheetName = sheet?.form.name || "";
   const sheetInboundId = sheet?.form.inbound_id || "";
   const sheetOutboundId = sheet?.form.outbound_id || "";
@@ -3282,8 +3321,8 @@ export default function PlusAdminPage() {
     [outboundById, outboundOptions, sheetNode],
   );
   const routeOutboundChoices = useMemo(
-    () => [...builtinOutboundOptions, ...nodeOutboundOptions],
-    [builtinOutboundOptions, nodeOutboundOptions],
+    () => (isMultiNodeRoute ? builtinOutboundOptions : [...builtinOutboundOptions, ...nodeOutboundOptions]),
+    [builtinOutboundOptions, isMultiNodeRoute, nodeOutboundOptions],
   );
   const routeBackupOptions = useMemo(
     () => [
@@ -3419,7 +3458,7 @@ export default function PlusAdminPage() {
       cert: certForm({ node_uuid: nodeFilterUUID }),
       subscription: subscriptionForm({}),
       outbound: outboundForm({}),
-      route: routeForm({}),
+      route: routeForm({ node_uuids: nodeFilter.length ? nodeFilter : undefined }),
       chain: chainForm({}),
       node: nodeForm({ node_uuid: nodeFilterUUID }),
     };
@@ -3818,17 +3857,29 @@ export default function PlusAdminPage() {
         }
         saved = await call("admin:nodemgt.outbound.upsert", outboundUpsertBody(form));
       } else if (sheet.kind === "route") {
+        const routeNodes = csvIDs(form.node_uuids || form.node_uuid);
+        if (!routeNodes.length) {
+          setError(t("nodemgt.node_help"));
+          return;
+        }
         if (!form.outbound_id) {
           setError(t("nodemgt.route_outbound_required"));
           return;
         }
-        if (chainStrategyOf(form.strategy) === "failover" && !form.backup_id) {
-          setError(t("nodemgt.route_backup_required"));
-          return;
-        }
-        if (form.inbound_id && forwardingSourceInboundIDs.has(form.inbound_id)) {
-          setError(t("nodemgt.chain_in_use"));
-          return;
+        if (routeNodes.length > 1) {
+          if (form.outbound_id !== "direct" && form.outbound_id !== "block") {
+            setError("多服务器路由规则仅支持直连或阻断出站");
+            return;
+          }
+        } else {
+          if (chainStrategyOf(form.strategy) === "failover" && !form.backup_id) {
+            setError(t("nodemgt.route_backup_required"));
+            return;
+          }
+          if (form.inbound_id && forwardingSourceInboundIDs.has(form.inbound_id)) {
+            setError(t("nodemgt.chain_in_use"));
+            return;
+          }
         }
         saved = await call("admin:nodemgt.route.upsert", routeUpsertBody(form));
       } else if (sheet.kind === "chain") {
@@ -5248,11 +5299,16 @@ export default function PlusAdminPage() {
               rows={listPager.pageItems}
               columns={[
                 { key: "name", label: t("nodemgt.col_name"), width: "12%", render: (row) => <CellEllipsis value={str(row.name)} /> },
-                { key: "node", label: t("nodemgt.col_node"), width: "11%", render: (row) => <CellEllipsis value={nodeName(row.node_uuid)} /> },
+                {
+                  key: "node",
+                  label: t("nodemgt.col_node"),
+                  width: "14%",
+                  render: (row) => <CellEllipsis value={routeNodeUUIDs(row).map((uuid) => nodeName(uuid)).join("、")} />,
+                },
                 {
                   key: "inbound",
                   label: t("nodemgt.col_inbound"),
-                  width: "18%",
+                  width: "16%",
                   render: (row) => (
                     <CellEllipsis
                       value={inboundLabelById.get(row.inbound_id) || t("nodemgt.route_all_inbounds")}
@@ -5262,7 +5318,7 @@ export default function PlusAdminPage() {
                 {
                   key: "outbound",
                   label: t("nodemgt.col_outbound"),
-                  width: "16%",
+                  width: "15%",
                   render: (row) => {
                     const primary = outboundLabelById.get(row.outbound_id) || row.outbound_id || "—";
                     if (chainStrategyOf(row.strategy) !== "failover") return <CellEllipsis value={primary} />;
@@ -5287,10 +5343,29 @@ export default function PlusAdminPage() {
                   ),
                 },
                 { key: "priority", label: t("nodemgt.col_priority"), width: "6%", fit: true },
-                { key: "delivery", label: t("nodemgt.col_delivery"), width: "11%", fit: true, render: (row) => {
-                  const cmd = nodeDelivery(row.node_uuid);
-                  return <DeliveryChip status={inboundDeliveryOf(row, cmd)} error={inboundTouched(row, cmd) ? cmd?.last_error : undefined} />;
-                } },
+                {
+                  key: "delivery",
+                  label: t("nodemgt.col_delivery"),
+                  width: "11%",
+                  fit: true,
+                  render: (row) => {
+                    const targetUUIDs = routeNodeUUIDs(row);
+                    const statuses = targetUUIDs.map((uuid) => {
+                      const cmd = nodeDelivery(uuid);
+                      return {
+                        status: inboundDeliveryOf(row, cmd),
+                        error: inboundTouched(row, cmd) ? cmd?.last_error : undefined,
+                      };
+                    });
+                    const failed = statuses.find((item) => item.status === "failed");
+                    if (failed) return <DeliveryChip status="failed" error={failed.error} />;
+                    const sent = statuses.find((item) => item.status === "sent");
+                    if (sent) return <DeliveryChip status="sent" />;
+                    const saved = statuses.find((item) => item.status === "saved");
+                    if (saved) return <DeliveryChip status="saved" />;
+                    return <DeliveryChip status="applied" />;
+                  },
+                },
                 { key: "enabled", label: t("nodemgt.col_enabled"), width: "8%", fit: true, render: (row) => <EnableSwitch checked={row.enabled !== false} onChange={(next) => void toggleRowEnabled("route", row, next)} /> },
                 {
                   key: "actions",
@@ -6583,15 +6658,49 @@ export default function PlusAdminPage() {
           >
             {sheetTab !== "match" ? (
               <>
-            <SelectField
+            <MultiSelectField
               label={t("nodemgt.col_node")}
-              value={sheet.form.node_uuid}
-              onChange={(value) => setForm({ node_uuid: value, inbound_id: "", outbound_id: "", backup_id: "" })}
-              options={nodeOptions.length ? nodeOptions : [{ value: "", label: t("nodemgt.no_nodes") }]}
-              helper={t("nodemgt.node_help")}
+              value={sheetRouteNodes}
+              onChange={(nextNodes) => {
+                const prevSingle = sheetRouteNodes.length === 1 ? sheetRouteNodes[0] : "";
+                const nextSingle = nextNodes.length === 1 ? nextNodes[0] : "";
+                if (nextNodes.length > 1) {
+                  const keepBuiltin = sheet.form.outbound_id === "direct" || sheet.form.outbound_id === "block";
+                  setForm({
+                    node_uuid: nextNodes[0] || "",
+                    node_uuids: nextNodes.join(","),
+                    inbound_id: "",
+                    strategy: "none",
+                    outbound_id: keepBuiltin ? sheet.form.outbound_id : "",
+                    backup_id: "",
+                    fallback_direct: "false",
+                  });
+                } else if (nextSingle !== prevSingle) {
+                  setForm({
+                    node_uuid: nextSingle,
+                    node_uuids: nextNodes.join(","),
+                    inbound_id: "",
+                    outbound_id: sheet.form.outbound_id === "direct" || sheet.form.outbound_id === "block" ? sheet.form.outbound_id : "",
+                    backup_id: "",
+                  });
+                } else {
+                  setForm({
+                    node_uuid: nextNodes[0] || "",
+                    node_uuids: nextNodes.join(","),
+                  });
+                }
+              }}
+              options={nodeOptions}
+              helper={
+                isMultiNodeRoute
+                  ? "已选择多台服务器：规则将应用到各服务器的全部入站，出站仅支持直连或阻断"
+                  : t("nodemgt.node_help")
+              }
+              emptyLabel={t("nodemgt.no_nodes")}
               searchable
             />
             <Field label={t("nodemgt.col_name")} value={sheet.form.name} onChange={(value) => setForm({ name: value })} />
+            {!isMultiNodeRoute ? (
             <SelectField
               label={t("nodemgt.col_inbound")}
               value={sheet.form.inbound_id}
@@ -6600,6 +6709,8 @@ export default function PlusAdminPage() {
               helper={t("nodemgt.route_inbound_help")}
               searchable
             />
+            ) : null}
+            {!isMultiNodeRoute ? (
             <SelectField
               label={t("nodemgt.chain_strategy")}
               value={chainStrategyOf(sheet.form.strategy) === "failover" ? "failover" : "none"}
@@ -6610,18 +6721,19 @@ export default function PlusAdminPage() {
               ]}
               helper={t("nodemgt.route_strategy_help")}
             />
+            ) : null}
             <SelectField
-              label={t(chainStrategyOf(sheet.form.strategy) === "failover" ? "nodemgt.route_primary" : "nodemgt.col_outbound")}
+              label={t(!isMultiNodeRoute && chainStrategyOf(sheet.form.strategy) === "failover" ? "nodemgt.route_primary" : "nodemgt.col_outbound")}
               value={sheet.form.outbound_id}
               onChange={(value) => setForm({
                 outbound_id: value,
                 backup_id: sheet.form.backup_id === value ? "" : sheet.form.backup_id,
               })}
               options={routeOutboundChoices}
-              helper={t(chainStrategyOf(sheet.form.strategy) === "failover" ? "nodemgt.route_primary_help" : "nodemgt.route_outbound_help")}
+              helper={t(!isMultiNodeRoute && chainStrategyOf(sheet.form.strategy) === "failover" ? "nodemgt.route_primary_help" : "nodemgt.route_outbound_help")}
               searchable
             />
-            {chainStrategyOf(sheet.form.strategy) === "failover" ? (
+            {!isMultiNodeRoute && chainStrategyOf(sheet.form.strategy) === "failover" ? (
             <SelectField
               label={t("nodemgt.route_backup")}
               value={sheet.form.backup_id}
@@ -6631,7 +6743,7 @@ export default function PlusAdminPage() {
               searchable
             />
             ) : null}
-            {routeShowsFallback(sheet.form) ? (
+            {!isMultiNodeRoute && routeShowsFallback(sheet.form) ? (
             <SheetSwitch
               title={t("nodemgt.chain_fallback_direct")}
               description={t("nodemgt.route_fallback_direct_help")}

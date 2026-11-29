@@ -351,8 +351,8 @@ export default function AdminShell({ content }: AdminShellProps) {
         <AdminTopbar
           isMobile={isMobile}
           onOpenNav={() => setSidebarOpen(true)}
-          updateAvailable={shell.updateAvailable && shell.releasesSince.length > 0}
-          onOpenUpdate={() => shell.setUpdateDialogOpen(true)}
+          updateAvailable={false}
+          onOpenUpdate={() => undefined}
         />
         <Box
           ref={scrollRef}
