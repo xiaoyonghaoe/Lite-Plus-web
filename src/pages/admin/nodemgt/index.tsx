@@ -2544,31 +2544,107 @@ function DeliveryChip({ status, error }: { status?: string; error?: string }) {
   );
 }
 
-type GeoRuleSourceItem = {
-  kind: "geosite" | "geoip";
-  code: string;
-  label: string;
-  srs_url: string;
-  dat_url: string;
-  enabled: boolean;
-  builtin?: boolean;
+type GeoRepoConfigForm = {
+  repo: string;
+  branch: string;
+  path_prefix: string;
+  mirror_base_url: string;
+  refresh_interval_hours: number;
 };
 
-function geoSourcesFromList(raw: any): GeoRuleSourceItem[] {
-  const list = Array.isArray(raw) ? raw : [];
-  return list.map((item: any) => ({
-    kind: item?.kind === "geoip" ? "geoip" : "geosite",
-    code: str(item?.code),
-    label: str(item?.label),
-    srs_url: str(item?.srs_url || item?.url),
-    dat_url: str(item?.dat_url),
-    enabled: Boolean(item?.enabled),
-    builtin: Boolean(item?.builtin),
-  }));
+type GeoManifestFile = {
+  path: string;
+  sha256: string;
+  size: number;
+};
+
+type GeoManifestConfFile = {
+  name: string;
+  path: string;
+  sha256: string;
+  size: number;
+};
+
+type GeoManifestShadowrocket = {
+  list_path: string;
+  list_sha256: string;
+  list_size: number;
+  list_count: number;
+  domainset_path?: string;
+  domainset_sha256?: string;
+  domainset_size?: number;
+  dropped_regex: number;
+};
+
+type GeoManifestRuleEntry = {
+  code: string;
+  label: string;
+  group: string;
+  count: number;
+  in_dat: boolean;
+  srs?: GeoManifestFile;
+  shadowrocket?: GeoManifestShadowrocket;
+};
+
+type GeoManifest = {
+  schema_version: number;
+  version: string;
+  generated_at: string;
+  strict_parity: boolean;
+  dat?: {
+    geosite?: GeoManifestFile;
+    geoip?: GeoManifestFile;
+  };
+  rules: {
+    geosite: GeoManifestRuleEntry[];
+    geoip: GeoManifestRuleEntry[];
+  };
+  shadowrocket_confs?: GeoManifestConfFile[];
+};
+
+type GeoRepoState = {
+  manifest?: GeoManifest | null;
+  last_sync_at?: string;
+  last_error?: string;
+};
+
+function geoRepoConfigFromSettings(s?: Record<string, any>): GeoRepoConfigForm {
+  const raw = s?.geo_repo_config || {};
+  return {
+    repo: str(raw.repo),
+    branch: str(raw.branch, "release"),
+    path_prefix: str(raw.path_prefix),
+    mirror_base_url: str(raw.mirror_base_url),
+    refresh_interval_hours:
+      typeof raw.refresh_interval_hours === "number" && Number.isFinite(raw.refresh_interval_hours)
+        ? raw.refresh_interval_hours
+        : 24,
+  };
 }
 
-function geoSourcesFromSettings(s?: Record<string, any>): GeoRuleSourceItem[] {
-  return geoSourcesFromList(s?.geo_rule_sources);
+function geoRepoStateFromSettings(s?: Record<string, any>): GeoRepoState {
+  const raw = s?.geo_repo_state;
+  if (!raw || typeof raw !== "object") return {};
+  return {
+    manifest: raw.manifest && typeof raw.manifest === "object" ? raw.manifest : null,
+    last_sync_at: str(raw.last_sync_at),
+    last_error: str(raw.last_error),
+  };
+}
+
+function geoAssetURL(baseURL: string, relPath?: string): string {
+  const base = str(baseURL).replace(/\/+$/, "");
+  const rel = str(relPath).replace(/^\/+/, "");
+  if (!base || !rel) return "";
+  return `${base}/${rel}`;
+}
+
+function formatGeoSize(bytes?: number): string {
+  const n = Number(bytes || 0);
+  if (!Number.isFinite(n) || n <= 0) return "-";
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(2)} MB`;
 }
 
 function splitCsvTokens(raw: string): string[] {
@@ -2716,8 +2792,15 @@ export default function PlusAdminPage() {
   );
   const [certPage, setCertPage] = useState<"list" | "issuer">("list");
   const [routePage, setRoutePage] = useState<"list" | "test" | "geodata">("list");
-  const [geoSources, setGeoSources] = useState<GeoRuleSourceItem[]>(() => geoSourcesFromSettings(cached?.settings));
+  const [geoRepoCfg, setGeoRepoCfg] = useState<GeoRepoConfigForm>(() => geoRepoConfigFromSettings(cached?.settings));
+  const [geoRepoState, setGeoRepoState] = useState<GeoRepoState>(() => geoRepoStateFromSettings(cached?.settings));
+  const [geoRepoBaseURL, setGeoRepoBaseURL] = useState<string>(() => str(cached?.settings?.geo_repo_base_url));
   const [geoSaving, setGeoSaving] = useState(false);
+  const [geoSyncing, setGeoSyncing] = useState(false);
+  const [geoSearch, setGeoSearch] = useState("");
+  const [geoKindFilter, setGeoKindFilter] = useState<"all" | "geosite" | "geoip">("all");
+  const [srExportPolicy, setSrExportPolicy] = useState<"PROXY" | "DIRECT" | "REJECT">("PROXY");
+  const [srSelectedKeys, setSrSelectedKeys] = useState<string[]>([]);
   const [routeTest, setRouteTest] = useState({
     node_uuid: "",
     inbound_id: "",
@@ -2898,7 +2981,9 @@ export default function PlusAdminPage() {
       acme_email: str(snap.settings?.acme_email, current.acme_email),
     }));
     setSubCfg(subCfgFromSettings(snap.settings));
-    setGeoSources(geoSourcesFromSettings(snap.settings));
+    setGeoRepoCfg(geoRepoConfigFromSettings(snap.settings));
+    setGeoRepoState(geoRepoStateFromSettings(snap.settings));
+    setGeoRepoBaseURL(str(snap.settings?.geo_repo_base_url));
     setLoading(false);
   }, []);
 
@@ -3733,28 +3818,68 @@ export default function PlusAdminPage() {
     }
   };
 
-  const saveGeoSources = async (rows: GeoRuleSourceItem[]) => {
+  const normalizedGeoRepoPayload = (cfg: GeoRepoConfigForm): GeoRepoConfigForm => ({
+    repo: cfg.repo.trim(),
+    branch: cfg.branch.trim() || "release",
+    path_prefix: cfg.path_prefix.trim(),
+    mirror_base_url: cfg.mirror_base_url.trim(),
+    refresh_interval_hours: Math.max(0, Math.min(720, Number(cfg.refresh_interval_hours) || 0)),
+  });
+
+  const saveGeoRepoOnly = async () => {
     setGeoSaving(true);
     try {
-      const cleaned = rows
-        .map((r) => ({
-          kind: r.kind === "geoip" ? "geoip" : "geosite",
-          code: r.code.trim().toLowerCase().replace(/^(geosite|geoip):/i, ""),
-          label: r.label.trim(),
-          url: r.srs_url.trim(),
-          srs_url: r.srs_url.trim(),
-          dat_url: r.dat_url.trim(),
-          enabled: Boolean(r.enabled),
-        }))
-        .filter((r) => r.code !== "");
-      const next = await call("admin:nodemgt.settings.set", { geo_rule_sources: cleaned });
-      setSettings(next);
-      setGeoSources(geoSourcesFromSettings(next as Record<string, any>));
-      toast.success("自定义 Geodata 规则源已保存");
+      const next = await call("admin:nodemgt.settings.set", {
+        geo_repo_config: normalizedGeoRepoPayload(geoRepoCfg),
+      });
+      const rec = (next || {}) as Record<string, any>;
+      setSettings(rec);
+      patchNodemgtSnapshot({ settings: rec });
+      setGeoRepoCfg(geoRepoConfigFromSettings(rec));
+      setGeoRepoState(geoRepoStateFromSettings(rec));
+      setGeoRepoBaseURL(str(rec.geo_repo_base_url));
+      toast.success("GitHub 规则库配置已保存");
     } catch (err) {
       toast.error(nodemgtErrorMessage(err, t));
     } finally {
       setGeoSaving(false);
+    }
+  };
+
+  const syncGeoRepo = async (pushNodes: boolean) => {
+    const payload = normalizedGeoRepoPayload(geoRepoCfg);
+    if (!payload.repo) {
+      toast.error("请先填写 GitHub 规则库（例如 xiaoyonghaoe/geo-rules）");
+      return;
+    }
+    setGeoSyncing(true);
+    try {
+      const res = (await call("admin:nodemgt.geo.sync", {
+        geo_repo_config: payload,
+        push_nodes: pushNodes,
+      })) as Record<string, any>;
+      const mergedSettings = {
+        ...(settings || {}),
+        geo_repo_config: res?.geo_repo_config ?? payload,
+        geo_repo_state: res?.geo_repo_state ?? {},
+        geo_repo_base_url: str(res?.geo_repo_base_url),
+      };
+      setSettings(mergedSettings);
+      patchNodemgtSnapshot({ settings: mergedSettings });
+      setGeoRepoCfg(geoRepoConfigFromSettings(mergedSettings));
+      setGeoRepoState(geoRepoStateFromSettings(mergedSettings));
+      setGeoRepoBaseURL(str(mergedSettings.geo_repo_base_url));
+      const ver = str(res?.geo_repo_state?.manifest?.version);
+      const pushed = Number(res?.pushed_nodes || 0);
+      if (pushNodes) {
+        toast.success(`规则清单已同步（${ver || "最新"}），已推送至 ${pushed} 台关联节点`);
+      } else {
+        toast.success(`规则清单已同步（${ver || "最新"}）`);
+      }
+    } catch (err) {
+      toast.error(nodemgtErrorMessage(err, t));
+    } finally {
+      setGeoSyncing(false);
     }
   };
 
@@ -3790,31 +3915,21 @@ export default function PlusAdminPage() {
     }
   };
 
-  const geoBuiltins = useMemo(
-    () => geoSourcesFromList(settings?.geo_rule_builtins || settings?.geo_rule_defaults),
-    [settings?.geo_rule_builtins, settings?.geo_rule_defaults],
-  );
-
   const routeRuleOptionsFor = useCallback(
     (kind: "geosite" | "geoip"): RouteRuleOption[] => {
-      const out: RouteRuleOption[] = [];
-      const seen = new Set<string>();
-      for (const src of geoSources) {
-        if (!src.enabled || src.kind !== kind || !src.code) continue;
-        const token = `${kind}:${src.code}`;
-        seen.add(token.toLowerCase());
-        out.push({ token, label: src.label || token, group: "自定义规则" });
-      }
-      for (const src of geoBuiltins) {
-        if (src.kind !== kind || !src.code) continue;
-        const token = `${kind}:${src.code}`;
-        if (seen.has(token.toLowerCase())) continue;
-        seen.add(token.toLowerCase());
-        out.push({ token, label: src.label || token, group: "内置上游规则" });
-      }
-      return out;
+      const list =
+        kind === "geosite"
+          ? geoRepoState.manifest?.rules?.geosite || []
+          : geoRepoState.manifest?.rules?.geoip || [];
+      return list
+        .filter((item) => Boolean(item?.code))
+        .map((item) => ({
+          token: `${kind}:${item.code}`,
+          label: item.label || `${kind}:${item.code}`,
+          group: item.group || (kind === "geosite" ? "Geosite" : "GeoIP"),
+        }));
     },
-    [geoSources, geoBuiltins],
+    [geoRepoState.manifest],
   );
 
   const rememberTemplates = useCallback((next: NodemgtTemplateList) => {
@@ -5083,151 +5198,403 @@ export default function PlusAdminPage() {
               </Stack>
             );
           })() : null}
-          {routePage === "geodata" ? (
-            <Stack spacing={1.5} sx={{ mt: 2 }}>
-              <Paper variant="outlined" className="admin-tab-panel" sx={{ ...panelSx, p: { xs: 1.5, sm: 2 } }}>
-                <Stack spacing={1.25}>
-                  <Box>
-                    <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
-                      内置上游 Geodata 规则（开箱即用）
-                    </Typography>
-                    <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-                      以下常用规则已内置上游地址（sing-box 自动下载 .srs，Xray 自动下载 Loyalsoldier .dat），在新建/编辑路由的下拉框中可直接选择，无需重复配置。
-                    </Typography>
-                  </Box>
-                  <Stack direction="row" spacing={0.75} useFlexGap sx={{ flexWrap: "wrap" }}>
-                    {geoBuiltins.map((src) => (
-                      <Chip
-                        key={`builtin-${src.kind}:${src.code}`}
-                        size="small"
-                        variant="outlined"
-                        label={`${src.kind}:${src.code}${src.label && src.label !== `${src.kind}:${src.code}` ? ` · ${src.label}` : ""}`}
-                      />
-                    ))}
-                  </Stack>
-                </Stack>
-              </Paper>
-
-              <Paper variant="outlined" className="admin-tab-panel" sx={{ ...panelSx, p: { xs: 1.5, sm: 2 } }}>
-                <Stack spacing={2}>
-                  <Box>
-                    <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
-                      自定义 Geodata 规则源
-                    </Typography>
-                    <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-                      新增自定义规则或覆盖内置规则的下载地址。可同时配置 sing-box 的 .srs 地址与 Xray 的 .dat 地址；启用后将自动出现在路由编辑下拉框中。
-                    </Typography>
-                  </Box>
-                  {geoSources.length === 0 ? (
-                    <Box sx={{ p: 2, borderRadius: 1.5, bgcolor: "action.hover", textAlign: "center" }}>
-                      <Typography variant="body2" color="text.secondary">
-                        暂无自定义规则源，点击下方「添加自定义规则」即可新增。
+          {routePage === "geodata" ? (() => {
+            const manifest = geoRepoState.manifest || null;
+            const geositeRules = manifest?.rules?.geosite || [];
+            const geoipRules = manifest?.rules?.geoip || [];
+            const allRules: Array<{ kind: "geosite" | "geoip"; item: GeoManifestRuleEntry; key: string }> = [
+              ...geositeRules.map((item) => ({ kind: "geosite" as const, item, key: `geosite:${item.code}` })),
+              ...geoipRules.map((item) => ({ kind: "geoip" as const, item, key: `geoip:${item.code}` })),
+            ];
+            const q = geoSearch.trim().toLowerCase();
+            const filteredRules = allRules.filter(({ kind, item, key }) => {
+              if (geoKindFilter !== "all" && kind !== geoKindFilter) return false;
+              if (!q) return true;
+              return (
+                key.toLowerCase().includes(q) ||
+                item.code.toLowerCase().includes(q) ||
+                (item.label || "").toLowerCase().includes(q) ||
+                (item.group || "").toLowerCase().includes(q)
+              );
+            });
+            const effectiveBase =
+              geoRepoBaseURL ||
+              (geoRepoCfg.repo.trim()
+                ? geoRepoCfg.mirror_base_url.trim().includes("jsdelivr.net/gh")
+                  ? `${geoRepoCfg.mirror_base_url.trim().replace(/\/+$/, "")}/${geoRepoCfg.repo.trim()}@${geoRepoCfg.branch.trim() || "release"}`
+                  : `https://raw.githubusercontent.com/${geoRepoCfg.repo.trim()}/${geoRepoCfg.branch.trim() || "release"}`
+                : "");
+            const copyLine = async (text: string, label: string) => {
+              if (!text) return;
+              try {
+                await writeClipboardText(text);
+                toast.success(`已复制 ${label}`);
+              } catch {
+                toast.error("复制失败，请手动复制");
+              }
+            };
+            const srLineForRule = (entry: { kind: "geosite" | "geoip"; item: GeoManifestRuleEntry }, preferDomainSet = false) => {
+              const sr = entry.item.shadowrocket;
+              if (!sr) return "";
+              if (preferDomainSet && sr.domainset_path) {
+                const u = geoAssetURL(effectiveBase, sr.domainset_path);
+                return u ? `DOMAIN-SET,${u},${srExportPolicy}` : "";
+              }
+              const u = geoAssetURL(effectiveBase, sr.list_path);
+              return u ? `RULE-SET,${u},${srExportPolicy}` : "";
+            };
+            const selectedEntries = allRules.filter((r) => srSelectedKeys.includes(r.key));
+            const toggleSelect = (k: string) => {
+              setSrSelectedKeys((cur) => (cur.includes(k) ? cur.filter((x) => x !== k) : [...cur, k]));
+            };
+            return (
+              <Stack spacing={1.5} sx={{ mt: 2 }}>
+                <Paper variant="outlined" className="admin-tab-panel" sx={{ ...panelSx, p: { xs: 1.5, sm: 2 } }}>
+                  <Stack spacing={2}>
+                    <Box>
+                      <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
+                        自建 GitHub Geodata 规则库（严格单源）
+                      </Typography>
+                      <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
+                        面板路由测试、节点 sing-box（.srs）与 Xray（.dat）均严格仅从你配置的公开 GitHub 规则库拉取，同时提供同源 Shadowrocket 规则（.list / DOMAIN-SET / .conf）一键导出；不再使用任何内置第三方上游。
                       </Typography>
                     </Box>
-                  ) : (
-                    <Stack spacing={1.25}>
-                      {geoSources.map((src, idx) => (
-                        <Paper
-                          key={`${src.kind}-${src.code}-${idx}`}
-                          variant="outlined"
-                          sx={{ p: 1.25, borderRadius: 1.5, bgcolor: src.enabled ? "background.paper" : "action.hover" }}
-                        >
-                          <Stack spacing={1.25}>
-                            <Stack direction={{ xs: "column", md: "row" }} spacing={1} useFlexGap sx={{ alignItems: { md: "center" } }}>
-                              <Switch
-                                size="small"
-                                checked={src.enabled}
-                                onChange={(_, checked) =>
-                                  setGeoSources((list) => list.map((item, i) => (i === idx ? { ...item, enabled: checked } : item)))
-                                }
-                              />
-                              <TextField
-                                select
-                                size="small"
-                                label="类型"
-                                value={src.kind}
-                                onChange={(e) =>
-                                  setGeoSources((list) =>
-                                    list.map((item, i) => (i === idx ? { ...item, kind: e.target.value === "geoip" ? "geoip" : "geosite" } : item)),
-                                  )
-                                }
-                                sx={{ ...settingsFieldSx, minWidth: 110 }}
-                              >
-                                <MenuItem value="geosite">geosite</MenuItem>
-                                <MenuItem value="geoip">geoip</MenuItem>
-                              </TextField>
-                              <TextField
-                                size="small"
-                                label="规则标识"
-                                value={src.code}
-                                placeholder="例如 my-list 或覆盖 china-list"
-                                onChange={(e) =>
-                                  setGeoSources((list) => list.map((item, i) => (i === idx ? { ...item, code: e.target.value } : item)))
-                                }
-                                sx={{ ...settingsFieldSx, minWidth: 180, flex: 1 }}
-                              />
-                              <TextField
-                                size="small"
-                                label="显示名称"
-                                value={src.label}
-                                placeholder="自定义分流列表"
-                                onChange={(e) =>
-                                  setGeoSources((list) => list.map((item, i) => (i === idx ? { ...item, label: e.target.value } : item)))
-                                }
-                                sx={{ ...settingsFieldSx, minWidth: 180, flex: 1 }}
-                              />
-                              <DeleteButton
-                                onClick={() => setGeoSources((list) => list.filter((_, i) => i !== idx))}
-                              />
-                            </Stack>
-                            <TwoCol>
-                              <TextField
-                                size="small"
-                                label="sing-box 规则集地址（.srs，可选）"
-                                value={src.srs_url}
-                                placeholder="https://raw.githubusercontent.com/.../xxx.srs"
-                                onChange={(e) =>
-                                  setGeoSources((list) => list.map((item, i) => (i === idx ? { ...item, srs_url: e.target.value } : item)))
-                                }
-                                sx={settingsFieldSx}
-                              />
-                              <TextField
-                                size="small"
-                                label="Xray 规则库地址（.dat，可选）"
-                                value={src.dat_url}
-                                placeholder="https://github.com/.../geosite.dat"
-                                onChange={(e) =>
-                                  setGeoSources((list) => list.map((item, i) => (i === idx ? { ...item, dat_url: e.target.value } : item)))
-                                }
-                                sx={settingsFieldSx}
-                              />
-                            </TwoCol>
-                          </Stack>
-                        </Paper>
-                      ))}
+
+                    <TwoCol>
+                      <TextField
+                        size="small"
+                        label="GitHub 仓库（owner/repo）"
+                        value={geoRepoCfg.repo}
+                        placeholder="例如 xiaoyonghaoe/geo-rules"
+                        onChange={(e) => setGeoRepoCfg((cur) => ({ ...cur, repo: e.target.value }))}
+                        sx={settingsFieldSx}
+                      />
+                      <TextField
+                        size="small"
+                        label="产物分支"
+                        value={geoRepoCfg.branch}
+                        placeholder="release"
+                        onChange={(e) => setGeoRepoCfg((cur) => ({ ...cur, branch: e.target.value }))}
+                        sx={settingsFieldSx}
+                      />
+                    </TwoCol>
+
+                    <TwoCol>
+                      <Stack spacing={0.75}>
+                        <TextField
+                          size="small"
+                          label="镜像 / CDN 前缀（可选）"
+                          value={geoRepoCfg.mirror_base_url}
+                          placeholder="留空直连 raw.githubusercontent.com，或填 https://cdn.jsdelivr.net/gh"
+                          onChange={(e) => setGeoRepoCfg((cur) => ({ ...cur, mirror_base_url: e.target.value }))}
+                          sx={settingsFieldSx}
+                        />
+                        <Stack direction="row" spacing={0.75} useFlexGap sx={{ flexWrap: "wrap" }}>
+                          <Chip
+                            size="small"
+                            variant={geoRepoCfg.mirror_base_url === "" ? "filled" : "outlined"}
+                            label="直连 GitHub Raw"
+                            onClick={() => setGeoRepoCfg((cur) => ({ ...cur, mirror_base_url: "" }))}
+                          />
+                          <Chip
+                            size="small"
+                            variant={geoRepoCfg.mirror_base_url === "https://cdn.jsdelivr.net/gh" ? "filled" : "outlined"}
+                            label="jsDelivr CDN"
+                            onClick={() => setGeoRepoCfg((cur) => ({ ...cur, mirror_base_url: "https://cdn.jsdelivr.net/gh" }))}
+                          />
+                        </Stack>
+                      </Stack>
+                      <TwoCol>
+                        <TextField
+                          size="small"
+                          label="子目录前缀（可选）"
+                          value={geoRepoCfg.path_prefix}
+                          placeholder="留空表示分支根目录"
+                          onChange={(e) => setGeoRepoCfg((cur) => ({ ...cur, path_prefix: e.target.value }))}
+                          sx={settingsFieldSx}
+                        />
+                        <TextField
+                          size="small"
+                          type="number"
+                          label="自动同步周期（小时，0=手动）"
+                          value={geoRepoCfg.refresh_interval_hours}
+                          slotProps={{ htmlInput: { min: 0, max: 720 } }}
+                          onChange={(e) =>
+                            setGeoRepoCfg((cur) => ({
+                              ...cur,
+                              refresh_interval_hours: Math.max(0, Number.parseInt(e.target.value || "0", 10) || 0),
+                            }))
+                          }
+                          sx={settingsFieldSx}
+                        />
+                      </TwoCol>
+                    </TwoCol>
+
+                    {geoRepoState.last_error ? (
+                      <SettingsAlert severity="error">
+                        最近同步失败：{geoRepoState.last_error}
+                      </SettingsAlert>
+                    ) : null}
+
+                    {manifest ? (
+                      <Box sx={{ p: 1.25, borderRadius: 1.5, bgcolor: "action.hover" }}>
+                        <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: "wrap", alignItems: "center" }}>
+                          <Chip size="small" color="primary" label={`版本 ${manifest.version}`} />
+                          {manifest.strict_parity ? (
+                            <Chip size="small" color="success" variant="outlined" label="三端严格一致（无正则差异）" />
+                          ) : null}
+                          <Chip size="small" variant="outlined" label={`geosite: ${geositeRules.length} 组`} />
+                          <Chip size="small" variant="outlined" label={`geoip: ${geoipRules.length} 组`} />
+                          {manifest.dat?.geosite ? (
+                            <Chip size="small" variant="outlined" label={`geosite.dat · ${formatGeoSize(manifest.dat.geosite.size)}`} />
+                          ) : null}
+                          {manifest.dat?.geoip ? (
+                            <Chip size="small" variant="outlined" label={`geoip.dat · ${formatGeoSize(manifest.dat.geoip.size)}`} />
+                          ) : null}
+                          {manifest.generated_at ? (
+                            <Typography variant="caption" color="text.secondary">
+                              构建：{manifest.generated_at}
+                            </Typography>
+                          ) : null}
+                          {geoRepoState.last_sync_at ? (
+                            <Typography variant="caption" color="text.secondary">
+                              · 同步：{geoRepoState.last_sync_at}
+                            </Typography>
+                          ) : null}
+                        </Stack>
+                      </Box>
+                    ) : (
+                      <Box sx={{ p: 1.5, borderRadius: 1.5, bgcolor: "action.hover" }}>
+                        <Typography variant="body2" color="text.secondary">
+                          尚未同步规则清单。填写你的 GitHub 仓库（如 <code>xiaoyonghaoe/geo-rules</code>）后点击下方「保存并同步清单」。
+                        </Typography>
+                      </Box>
+                    )}
+
+                    <Stack direction="row" spacing={1} useFlexGap sx={{ justifyContent: "flex-end", flexWrap: "wrap" }}>
+                      <Button variant="outlined" disabled={geoSaving || geoSyncing} onClick={() => void saveGeoRepoOnly()}>
+                        {geoSaving ? "保存中..." : "仅保存配置"}
+                      </Button>
+                      <Button
+                        variant="outlined"
+                        startIcon={<RefreshCw size={15} />}
+                        disabled={geoSaving || geoSyncing}
+                        onClick={() => void syncGeoRepo(false)}
+                      >
+                        {geoSyncing ? "同步中..." : "保存并同步清单"}
+                      </Button>
+                      <Button
+                        variant="contained"
+                        startIcon={<RefreshCw size={15} />}
+                        disabled={geoSaving || geoSyncing}
+                        onClick={() => void syncGeoRepo(true)}
+                      >
+                        {geoSyncing ? "同步中..." : "同步并推送全部节点"}
+                      </Button>
                     </Stack>
-                  )}
-                  <Stack direction="row" spacing={1} useFlexGap sx={{ justifyContent: "flex-end", flexWrap: "wrap" }}>
-                    <Button
-                      variant="outlined"
-                      startIcon={<Plus size={16} />}
-                      onClick={() =>
-                        setGeoSources((list) => [
-                          ...list,
-                          { kind: "geosite", code: "", label: "", srs_url: "", dat_url: "", enabled: true },
-                        ])
-                      }
-                    >
-                      添加自定义规则
-                    </Button>
-                    <Button variant="contained" disabled={geoSaving} onClick={() => void saveGeoSources(geoSources)}>
-                      {geoSaving ? "保存中..." : "保存配置"}
-                    </Button>
                   </Stack>
-                </Stack>
-              </Paper>
-            </Stack>
-          ) : null}
+                </Paper>
+
+                {manifest?.shadowrocket_confs && manifest.shadowrocket_confs.length > 0 ? (
+                  <Paper variant="outlined" className="admin-tab-panel" sx={{ ...panelSx, p: { xs: 1.5, sm: 2 } }}>
+                    <Stack spacing={1.25}>
+                      <Box>
+                        <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
+                          Shadowrocket 完整配置订阅
+                        </Typography>
+                        <Typography variant="body2" color="text.secondary" sx={{ mt: 0.25 }}>
+                          由你的规则库自动编译生成的完整小火箭配置（已全部指向本仓库同源规则），可直接在 Shadowrocket 中添加配置 URL。
+                        </Typography>
+                      </Box>
+                      <Stack spacing={1}>
+                        {manifest.shadowrocket_confs.map((cf) => {
+                          const confURL = geoAssetURL(effectiveBase, cf.path);
+                          return (
+                            <Paper key={cf.path} variant="outlined" sx={{ p: 1.25, borderRadius: 1.5 }}>
+                              <Stack direction={{ xs: "column", md: "row" }} spacing={1} useFlexGap sx={{ alignItems: { md: "center" }, justifyContent: "space-between" }}>
+                                <Box sx={{ minWidth: 0 }}>
+                                  <Typography variant="body2" sx={{ fontWeight: 600 }}>
+                                    {cf.name} <Typography component="span" variant="caption" color="text.secondary">({formatGeoSize(cf.size)})</Typography>
+                                  </Typography>
+                                  <Typography variant="caption" color="text.secondary" sx={{ fontFamily: "monospace", wordBreak: "break-all" }}>
+                                    {confURL}
+                                  </Typography>
+                                </Box>
+                                <Button
+                                  size="small"
+                                  variant="outlined"
+                                  startIcon={<Copy size={14} />}
+                                  sx={{ flexShrink: 0 }}
+                                  onClick={() => void copyLine(confURL, cf.name)}
+                                >
+                                  复制配置链接
+                                </Button>
+                              </Stack>
+                            </Paper>
+                          );
+                        })}
+                      </Stack>
+                    </Stack>
+                  </Paper>
+                ) : null}
+
+                <Paper variant="outlined" className="admin-tab-panel" sx={{ ...panelSx, p: { xs: 1.5, sm: 2 } }}>
+                  <Stack spacing={1.5}>
+                    <Stack direction={{ xs: "column", md: "row" }} spacing={1} useFlexGap sx={{ alignItems: { md: "center" }, justifyContent: "space-between" }}>
+                      <Box>
+                        <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
+                          已同步三端规则目录（只读 · 支持 Shadowrocket 导出）
+                        </Typography>
+                        <Typography variant="body2" color="text.secondary" sx={{ mt: 0.25 }}>
+                          以下规则来自 <code>manifest.json</code>，路由编辑器下拉框自动同步此列表；点击任意条目可勾选批量导出 Shadowrocket 规则段。
+                        </Typography>
+                      </Box>
+                      <Stack direction="row" spacing={0.75} useFlexGap sx={{ flexWrap: "wrap", alignItems: "center" }}>
+                        <TextField
+                          select
+                          size="small"
+                          label="小火箭策略"
+                          value={srExportPolicy}
+                          onChange={(e) => setSrExportPolicy((e.target.value as "PROXY" | "DIRECT" | "REJECT") || "PROXY")}
+                          sx={{ ...settingsFieldSx, minWidth: 110 }}
+                        >
+                          <MenuItem value="PROXY">PROXY</MenuItem>
+                          <MenuItem value="DIRECT">DIRECT</MenuItem>
+                          <MenuItem value="REJECT">REJECT</MenuItem>
+                        </TextField>
+                        {selectedEntries.length > 0 ? (
+                          <>
+                            <Button
+                              size="small"
+                              variant="contained"
+                              startIcon={<Copy size={14} />}
+                              onClick={() => {
+                                const block = selectedEntries
+                                  .map((entry) => srLineForRule(entry, Boolean(entry.item.shadowrocket?.domainset_path && entry.item.count >= 5000)))
+                                  .filter(Boolean)
+                                  .join("\n");
+                                void copyLine(block, `${selectedEntries.length} 条 Shadowrocket 规则`);
+                              }}
+                            >
+                              导出已选 ({selectedEntries.length})
+                            </Button>
+                            <Button size="small" variant="text" onClick={() => setSrSelectedKeys([])}>
+                              清空
+                            </Button>
+                          </>
+                        ) : null}
+                      </Stack>
+                    </Stack>
+
+                    <Stack direction={{ xs: "column", sm: "row" }} spacing={1} useFlexGap sx={{ alignItems: { sm: "center" } }}>
+                      <TextField
+                        size="small"
+                        placeholder="搜索规则标识、中文名或分组..."
+                        value={geoSearch}
+                        onChange={(e) => setGeoSearch(e.target.value)}
+                        sx={{ ...settingsFieldSx, flex: 1, minWidth: 220 }}
+                      />
+                      <Stack direction="row" spacing={0.75} useFlexGap sx={{ flexWrap: "wrap" }}>
+                        {(["all", "geosite", "geoip"] as const).map((k) => (
+                          <Chip
+                            key={k}
+                            size="small"
+                            color={geoKindFilter === k ? "primary" : "default"}
+                            variant={geoKindFilter === k ? "filled" : "outlined"}
+                            label={k === "all" ? `全部 (${allRules.length})` : k === "geosite" ? `geosite (${geositeRules.length})` : `geoip (${geoipRules.length})`}
+                            onClick={() => setGeoKindFilter(k)}
+                          />
+                        ))}
+                      </Stack>
+                    </Stack>
+
+                    {filteredRules.length === 0 ? (
+                      <Box sx={{ p: 2.5, borderRadius: 1.5, bgcolor: "action.hover", textAlign: "center" }}>
+                        <Typography variant="body2" color="text.secondary">
+                          {allRules.length === 0 ? "暂无已同步规则，请先在上方配置 GitHub 规则库并同步。" : "没有匹配的规则条目。"}
+                        </Typography>
+                      </Box>
+                    ) : (
+                      <Stack spacing={1}>
+                        {filteredRules.map((entry) => {
+                          const { item, key } = entry;
+                          const selected = srSelectedKeys.includes(key);
+                          const hasSRS = Boolean(item.srs?.path);
+                          const hasSR = Boolean(item.shadowrocket?.list_path);
+                          const hasDS = Boolean(item.shadowrocket?.domainset_path);
+                          const dropped = item.shadowrocket?.dropped_regex || 0;
+                          return (
+                            <Paper
+                              key={key}
+                              variant="outlined"
+                              sx={{
+                                p: 1.25,
+                                borderRadius: 1.5,
+                                borderColor: selected ? "primary.main" : undefined,
+                                bgcolor: selected ? "action.selected" : "background.paper",
+                              }}
+                            >
+                              <Stack direction={{ xs: "column", md: "row" }} spacing={1} useFlexGap sx={{ alignItems: { md: "center" }, justifyContent: "space-between" }}>
+                                <Stack direction="row" spacing={1} useFlexGap sx={{ alignItems: "center", flexWrap: "wrap", minWidth: 0 }}>
+                                  <Chip
+                                    size="small"
+                                    color={selected ? "primary" : "default"}
+                                    variant={selected ? "filled" : "outlined"}
+                                    label={key}
+                                    onClick={() => toggleSelect(key)}
+                                    sx={{ fontFamily: "monospace", fontWeight: 600 }}
+                                  />
+                                  <Typography variant="body2" sx={{ fontWeight: 500 }}>
+                                    {item.label}
+                                  </Typography>
+                                  <Chip size="small" variant="outlined" label={item.group || "默认"} />
+                                  <Typography variant="caption" color="text.secondary">
+                                    {Number(item.count || 0).toLocaleString()} 条
+                                  </Typography>
+                                  {hasSRS ? <Chip size="small" color="success" variant="outlined" label=".srs" /> : null}
+                                  {item.in_dat ? <Chip size="small" color="success" variant="outlined" label=".dat" /> : null}
+                                  {hasSR ? <Chip size="small" color="info" variant="outlined" label="SR .list" /> : null}
+                                  {hasDS ? <Chip size="small" color="info" variant="outlined" label="DOMAIN-SET" /> : null}
+                                  {dropped > 0 ? (
+                                    <Chip size="small" color="warning" variant="outlined" label={`跳过正则 ${dropped}`} />
+                                  ) : null}
+                                </Stack>
+                                <Stack direction="row" spacing={0.5} useFlexGap sx={{ flexWrap: "wrap", flexShrink: 0 }}>
+                                  <Button size="small" variant="text" onClick={() => void copyLine(key, key)}>
+                                    复制标识
+                                  </Button>
+                                  {hasSR ? (
+                                    <Button
+                                      size="small"
+                                      variant="outlined"
+                                      startIcon={<Copy size={13} />}
+                                      onClick={() => void copyLine(srLineForRule(entry, false), `${key} RULE-SET`)}
+                                    >
+                                      RULE-SET
+                                    </Button>
+                                  ) : null}
+                                  {hasDS ? (
+                                    <Button
+                                      size="small"
+                                      variant="outlined"
+                                      startIcon={<Copy size={13} />}
+                                      onClick={() => void copyLine(srLineForRule(entry, true), `${key} DOMAIN-SET`)}
+                                    >
+                                      DOMAIN-SET
+                                    </Button>
+                                  ) : null}
+                                </Stack>
+                              </Stack>
+                            </Paper>
+                          );
+                        })}
+                      </Stack>
+                    )}
+                  </Stack>
+                </Paper>
+              </Stack>
+            );
+          })() : null}
         </SubPageTabs.Root>
       ) : null}
       {tab === "stats" || (tab === "subscriptions" && (subPage === "access" || subPage === "templates")) || (tab === "certs" && certPage === "issuer") || (tab === "routes" && (routePage === "geodata" || routePage === "test")) ? null : (
