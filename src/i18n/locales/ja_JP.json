@@ -877,7 +877,8 @@
     "tabs": {
       "monthly": "月次請求",
       "overview": "費用概要",
-      "yearly": "年次請求"
+      "yearly": "年次請求",
+      "renewal": "更新予算"
     },
     "title": "コストセンター",
     "trend": {
@@ -890,6 +891,40 @@
       "reversal": "取消",
       "trafficReset": "トラフィックリセット",
       "voided": "無効済み"
+    },
+    "renewal": {
+      "autoRenew": "自動更新",
+      "deselectAll": "すべて見送る",
+      "emptyMonth": "{{month}} に更新が必要なサーバーはありません",
+      "helpers": {
+        "fullTotal": "{{month}} · {{count}} 台 · {{renewals}} 件の更新",
+        "nativeCurrencies": "選択中の {{count}} 通貨ごとの内訳",
+        "noneSelected": "更新対象のサーバーが選択されていません",
+        "payable": "更新 {{selected}} / {{total}} 台 · 計 {{renewals}} 件",
+        "saved": "更新見送り {{count}} 台"
+      },
+      "manage": "課金設定",
+      "metrics": {
+        "fullTotal": "全件更新合計",
+        "nativeBreakdown": "原通貨別支払額",
+        "payable": "当月支払予定",
+        "saved": "見送り節約額"
+      },
+      "monthAfterNext": "再来月",
+      "nextMonth": "来月",
+      "pendingFxWarning": "選択中の {{count}} 台は為替換算待ちのため、換算合計には含まれていません。",
+      "projected": "周期繰越",
+      "selectAll": "すべて更新",
+      "skipRenew": "更新しない",
+      "table": {
+        "cyclePrice": "更新料金",
+        "decision": "更新予定",
+        "dueDate": "更新予定日",
+        "payable": "当月支払額"
+      },
+      "targetMonth": "対象月",
+      "thisMonth": "今月",
+      "willRenew": "更新する"
     }
   },
   "cancel": "キャンセル",
@@ -1897,7 +1932,6 @@
     "col_token": "Token",
     "col_traffic_bytes": "トラフィック",
     "col_traffic_reset_day": "トラフィックリセット",
-    "col_network": "ネットワーク",
     "col_transport": "トランスポート",
     "col_used_bytes": "使用量",
     "col_user_id": "ユーザー",

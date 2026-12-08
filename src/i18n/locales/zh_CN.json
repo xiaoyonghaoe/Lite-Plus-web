@@ -877,7 +877,8 @@
     "tabs": {
       "monthly": "月度账单",
       "overview": "费用概览",
-      "yearly": "年度账单"
+      "yearly": "年度账单",
+      "renewal": "续费预算"
     },
     "title": "成本中心",
     "trend": {
@@ -890,6 +891,40 @@
       "reversal": "冲销",
       "trafficReset": "流量重置",
       "voided": "已作废"
+    },
+    "renewal": {
+      "autoRenew": "自动续费",
+      "deselectAll": "全部不续",
+      "emptyMonth": "{{month}} 暂无需要续费的服务器",
+      "helpers": {
+        "fullTotal": "{{month}} 共 {{count}} 台 · {{renewals}} 笔续费",
+        "nativeCurrencies": "按 {{count}} 种原币汇总（仅含勾选续费）",
+        "noneSelected": "当前未勾选任何续费服务器",
+        "payable": "已选续费 {{selected}} / {{total}} 台 · 共 {{renewals}} 笔",
+        "saved": "已选不续费 {{count}} 台"
+      },
+      "manage": "计费设置",
+      "metrics": {
+        "fullTotal": "全部续费总额",
+        "nativeBreakdown": "应付原币汇总",
+        "payable": "当月预计应付",
+        "saved": "不续费可省"
+      },
+      "monthAfterNext": "下下个月",
+      "nextMonth": "下个月",
+      "pendingFxWarning": "已勾选的服务器中有 {{count}} 台待汇率折算，其金额暂未计入折算总额。",
+      "projected": "周期顺延",
+      "selectAll": "全部续费",
+      "skipRenew": "不续费",
+      "table": {
+        "cyclePrice": "续费资费",
+        "decision": "续费计划",
+        "dueDate": "预计续费日",
+        "payable": "当月应付"
+      },
+      "targetMonth": "预算月份",
+      "thisMonth": "本月",
+      "willRenew": "续费"
     }
   },
   "cancel": "取消",

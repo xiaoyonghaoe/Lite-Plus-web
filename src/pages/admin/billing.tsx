@@ -46,6 +46,7 @@ import {
 import { AdminPagination } from "@/components/admin/AdminPagination";
 import { AdminSheetTabs, AdminTabLabel } from "@/components/admin/AdminSheetTabs";
 import {
+  Calendar,
   ChartNoAxesCombined,
   CircleDollarSign,
   Clock,
@@ -56,6 +57,10 @@ import {
   WalletCards,
   X,
 } from "@/components/admin/muiIcons";
+import {
+  BillingRenewalPlanTab,
+  defaultRenewalMonth,
+} from "@/components/admin/BillingRenewalPlanTab";
 import {
   Table,
   TableBody,
@@ -86,6 +91,7 @@ import {
   type BillingOverview,
   type BillingPeriod,
   type BillingPeriodPage,
+  type BillingRenewalPlan,
   type BillingServer,
   type BillingServerPage,
 } from "@/utils/billing";
@@ -97,10 +103,10 @@ import {
 } from "@/lib/expiryDateTime";
 import { getRegionCode, getRegionDisplayName } from "@/utils/regionHelper";
 
-type BillingTab = "overview" | "monthly" | "yearly";
+type BillingTab = "overview" | "renewal" | "monthly" | "yearly";
 type BillingClientInfo = { uuid: string; name: string; region?: string; group?: string; tags?: string };
 
-const BILLING_TABS = ["overview", "monthly", "yearly"] as const;
+const BILLING_TABS = ["overview", "renewal", "monthly", "yearly"] as const;
 
 const ONE_TIME_FEE_COLOR = "#8250DF";
 
@@ -886,6 +892,18 @@ export default function BillingCenterPage() {
   const { page: yearlyPage, setPage: setYearlyPage, pageSize: yearlyPageSize, setPageSize: setYearlyPageSize } = useFollowsAdminPageSize();
   const [clients, setClients] = useState<BillingClientInfo[]>([]);
   const [detail, setDetail] = useState<{ title: string; client?: string; from?: string; to?: string } | null>(null);
+  const [renewalMonth, setRenewalMonth] = useState<string>(() => {
+    const param = searchParams.get("renewal_month");
+    return param && /^\d{4}-\d{2}$/.test(param) ? param : defaultRenewalMonth();
+  });
+  const handleRenewalMonthChange = useCallback((nextMonth: string) => {
+    setRenewalMonth(nextMonth);
+    setSearchParams((current) => {
+      const params = new URLSearchParams(current);
+      params.set("renewal_month", nextMonth);
+      return params;
+    }, { replace: true });
+  }, [setSearchParams]);
 
   const monthlyYear = useMemo(() => {
     const combined = searchParams.get("months")?.split(",").find((value) => /^\d{4}-\d{2}$/.test(value));
@@ -947,10 +965,12 @@ export default function BillingCenterPage() {
 
   const overviewURL = billingQuery("/api/admin/billing/overview", { currency, revision });
   const serversURL = billingQuery("/api/admin/billing/servers", { currency, q: search.trim(), regions, groups, expiry, page: serverPage, page_size: serverPageSize, revision });
+  const renewalURL = tab === "renewal" ? billingQuery("/api/admin/billing/renewal-plan", { currency, month: renewalMonth, revision }) : null;
   const monthlyURL = tab === "monthly" ? billingQuery("/api/admin/billing/periods/monthly", { currency, months: monthlyMonths, clients: periodClients, types: periodTypes, native_currencies: periodCurrencies, page: monthlyPage, page_size: monthlyPageSize, revision }) : null;
   const yearlyURL = tab === "yearly" ? billingQuery("/api/admin/billing/periods/yearly", { currency, years: yearlyYears, clients: periodClients, types: periodTypes, native_currencies: periodCurrencies, page: yearlyPage, page_size: yearlyPageSize, revision }) : null;
   const overview = useBillingData<BillingOverview>(overviewURL);
   const servers = useBillingData<BillingServerPage>(serversURL);
+  const renewal = useBillingData<BillingRenewalPlan>(renewalURL);
   const monthly = useBillingData<BillingPeriodPage>(monthlyURL);
   const yearly = useBillingData<BillingPeriodPage>(yearlyURL);
 
@@ -973,16 +993,20 @@ export default function BillingCenterPage() {
   const tabReady =
     tab === "overview"
       ? Boolean(overview.data || overview.error) && Boolean(servers.data || servers.error)
-      : tab === "monthly"
-        ? Boolean(monthly.data || monthly.error)
-        : Boolean(yearly.data || yearly.error);
+      : tab === "renewal"
+        ? Boolean(renewal.data || renewal.error)
+        : tab === "monthly"
+          ? Boolean(monthly.data || monthly.error)
+          : Boolean(yearly.data || yearly.error);
   const displayTab = useHeldTab(tab, tabReady);
   const billingPending =
     displayTab === "overview"
       ? (!overview.data && !overview.error) || (!servers.data && !servers.error)
-      : displayTab === "monthly"
-        ? !monthly.data && !monthly.error
-        : !yearly.data && !yearly.error;
+      : displayTab === "renewal"
+        ? !renewal.data && !renewal.error
+        : displayTab === "monthly"
+          ? !monthly.data && !monthly.error
+          : !yearly.data && !yearly.error;
   const openPeriodDetails = (period: BillingPeriod, monthlyPeriod: boolean) => {
     if (monthlyPeriod) {
       const [year, month] = period.period.split("-").map(Number);
@@ -1005,6 +1029,7 @@ export default function BillingCenterPage() {
 
     <AdminSheetTabs><Tabs value={tab} onChange={(_, value: BillingTab) => { if (value) setTab(value); }} variant="scrollable" scrollButtons={false}>
       <Tab value="overview" label={<AdminTabLabel icon={<CircleDollarSign size={18} />}>{t("billing.tabs.overview")}</AdminTabLabel>} />
+      <Tab value="renewal" label={<AdminTabLabel icon={<Calendar size={18} />}>{t("billing.tabs.renewal")}</AdminTabLabel>} />
       <Tab value="monthly" label={<AdminTabLabel icon={<Clock size={18} />}>{t("billing.tabs.monthly")}</AdminTabLabel>} />
       <Tab value="yearly" label={<AdminTabLabel icon={<History size={18} />}>{t("billing.tabs.yearly")}</AdminTabLabel>} />
     </Tabs></AdminSheetTabs>
@@ -1036,6 +1061,18 @@ export default function BillingCenterPage() {
         <ServerList data={servers.data} loading={servers.loading} currency={currency} page={serverPage} pageSize={serverPageSize} onPage={setServerPage} onPageSize={setServerPageSize} onDetails={(server) => setDetail({ title: t("billing.details.serverTitle", { server: server.name || server.client }), client: server.client })} />
       </AdminListShell>
     </Stack> : null}
+
+    {displayTab === "renewal" ? (
+      <BillingRenewalPlanTab
+        data={renewal.data}
+        loading={renewal.loading}
+        error={renewal.error}
+        retry={renewal.retry}
+        currency={currency}
+        month={renewalMonth}
+        onMonthChange={handleRenewalMonthChange}
+      />
+    ) : null}
 
     {displayTab === "monthly" || displayTab === "yearly" ? <Stack spacing={1.75}>
       <PeriodSummary data={displayTab === "monthly" ? monthly.data : yearly.data} currency={currency} monthly={displayTab === "monthly"} loading={displayTab === "monthly" ? monthly.loading : yearly.loading} />

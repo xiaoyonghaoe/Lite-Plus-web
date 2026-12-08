@@ -877,7 +877,8 @@
     "tabs": {
       "monthly": "Monthly billing",
       "overview": "Cost overview",
-      "yearly": "Annual billing"
+      "yearly": "Annual billing",
+      "renewal": "Renewal forecast"
     },
     "title": "Cost Center",
     "trend": {
@@ -890,6 +891,40 @@
       "reversal": "Reversal",
       "trafficReset": "Traffic reset",
       "voided": "Voided"
+    },
+    "renewal": {
+      "autoRenew": "Auto-renew",
+      "deselectAll": "Skip all",
+      "emptyMonth": "No servers require renewal in {{month}}",
+      "helpers": {
+        "fullTotal": "{{month}} · {{count}} servers · {{renewals}} renewals",
+        "nativeCurrencies": "Selected renewals across {{count}} native currencies",
+        "noneSelected": "No servers selected for renewal",
+        "payable": "Renewing {{selected}} / {{total}} servers · {{renewals}} bills",
+        "saved": "Skipping {{count}} servers"
+      },
+      "manage": "Billing",
+      "metrics": {
+        "fullTotal": "Full renewal total",
+        "nativeBreakdown": "Payable by native currency",
+        "payable": "Estimated payable",
+        "saved": "Savings from skipped"
+      },
+      "monthAfterNext": "In 2 months",
+      "nextMonth": "Next month",
+      "pendingFxWarning": "{{count}} selected servers are waiting for FX rates and are excluded from the converted total.",
+      "projected": "Projected cycle",
+      "selectAll": "Renew all",
+      "skipRenew": "Skip",
+      "table": {
+        "cyclePrice": "Cycle price",
+        "decision": "Plan",
+        "dueDate": "Due date",
+        "payable": "Monthly payable"
+      },
+      "targetMonth": "Target month",
+      "thisMonth": "This month",
+      "willRenew": "Renew"
     }
   },
   "cancel": "Cancel",
@@ -1897,7 +1932,6 @@
     "col_token": "Token",
     "col_traffic_bytes": "Traffic",
     "col_traffic_reset_day": "Traffic reset",
-    "col_network": "Network",
     "col_transport": "Transport",
     "col_used_bytes": "Used",
     "col_user_id": "User",

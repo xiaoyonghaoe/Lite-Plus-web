@@ -877,7 +877,8 @@
     "tabs": {
       "monthly": "月度帳單",
       "overview": "費用總覽",
-      "yearly": "年度帳單"
+      "yearly": "年度帳單",
+      "renewal": "續費預算"
     },
     "title": "成本中心",
     "trend": {
@@ -890,6 +891,40 @@
       "reversal": "抵銷",
       "trafficReset": "重設傳輸量",
       "voided": "已作廢"
+    },
+    "renewal": {
+      "autoRenew": "自動續費",
+      "deselectAll": "全部不續",
+      "emptyMonth": "{{month}} 暫無需要續費的伺服器",
+      "helpers": {
+        "fullTotal": "{{month}} 共 {{count}} 台 · {{renewals}} 筆續費",
+        "nativeCurrencies": "依 {{count}} 種原幣彙總（僅含勾選續費）",
+        "noneSelected": "目前未勾選任何續費伺服器",
+        "payable": "已選續費 {{selected}} / {{total}} 台 · 共 {{renewals}} 筆",
+        "saved": "已選不續費 {{count}} 台"
+      },
+      "manage": "計費設定",
+      "metrics": {
+        "fullTotal": "全部續費總額",
+        "nativeBreakdown": "應付原幣彙總",
+        "payable": "當月預計應付",
+        "saved": "不續費可省"
+      },
+      "monthAfterNext": "下下個月",
+      "nextMonth": "下個月",
+      "pendingFxWarning": "已勾選的伺服器中有 {{count}} 台待匯率折算，其金額暫未計入折算總額。",
+      "projected": "週期順延",
+      "selectAll": "全部續費",
+      "skipRenew": "不續費",
+      "table": {
+        "cyclePrice": "續費資費",
+        "decision": "續費計畫",
+        "dueDate": "預計續費日",
+        "payable": "當月應付"
+      },
+      "targetMonth": "預算月份",
+      "thisMonth": "本月",
+      "willRenew": "續費"
     }
   },
   "cancel": "取消",
@@ -1897,7 +1932,6 @@
     "col_token": "Token",
     "col_traffic_bytes": "流量",
     "col_traffic_reset_day": "流量重置",
-    "col_network": "網路",
     "col_transport": "传输",
     "col_used_bytes": "已用",
     "col_user_id": "使用者",

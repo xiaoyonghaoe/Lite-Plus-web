@@ -121,6 +121,40 @@ export type BillingEntryPage = {
   pagination: BillingPageInfo;
 };
 
+export type BillingRenewalPlanItem = {
+  client: string;
+  name: string;
+  region: string;
+  group: string;
+  original_amount: string;
+  original_currency: string;
+  currency_valid: boolean;
+  billing_cycle_days: number;
+  auto_renewal: boolean;
+  current_expired_at: string;
+  expiry_timezone?: string;
+  due_at: string;
+  due_dates: string[];
+  renewal_count: number;
+  projected: boolean;
+  overdue: boolean;
+  unit_converted_amount?: string | null;
+  total_converted_amount?: string | null;
+  pending_fx: boolean;
+};
+
+export type BillingRenewalPlan = {
+  currency: BillingCurrency;
+  month: string;
+  timezone: string;
+  fx: BillingFXState;
+  total_amount: string;
+  server_count: number;
+  renewal_count: number;
+  pending_fx_count: number;
+  items: BillingRenewalPlanItem[];
+};
+
 type APIEnvelope<T> = {
   status: "success" | "error";
   message?: string;
@@ -372,4 +406,52 @@ export function billingTypeLabel(type: string): string {
     voided: "已作废",
   };
   return labels[type] || type;
+}
+
+const RENEWAL_EXCLUDED_STORAGE_PREFIX = "lite:admin:billing:renewal-excluded:";
+
+export function parseBillingMicros(amount?: string | null): number {
+  if (!amount) return 0;
+  const match = amount.trim().match(/^(-?)(\d+)(?:\.(\d+))?$/);
+  if (!match) return 0;
+  const [, sign, whole, rawFraction = ""] = match;
+  const frac = rawFraction.padEnd(6, "0").slice(0, 6);
+  const value = Number(whole) * 1_000_000 + Number(frac);
+  return sign === "-" ? -value : value;
+}
+
+export function formatBillingMicros(micros: number): string {
+  const rounded = Math.round(micros);
+  const negative = rounded < 0;
+  const abs = Math.abs(rounded);
+  const whole = Math.floor(abs / 1_000_000);
+  const frac = String(abs % 1_000_000).padStart(6, "0");
+  return `${negative ? "-" : ""}${whole}.${frac}`;
+}
+
+export function readExcludedRenewalClients(month: string): Set<string> {
+  try {
+    if (typeof localStorage === "undefined" || !month) return new Set();
+    const raw = localStorage.getItem(`${RENEWAL_EXCLUDED_STORAGE_PREFIX}${month}`);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return new Set();
+    return new Set(parsed.filter((item): item is string => typeof item === "string" && item.length > 0));
+  } catch {
+    return new Set();
+  }
+}
+
+export function writeExcludedRenewalClients(month: string, excluded: ReadonlySet<string>) {
+  try {
+    if (typeof localStorage === "undefined" || !month) return;
+    const key = `${RENEWAL_EXCLUDED_STORAGE_PREFIX}${month}`;
+    if (excluded.size === 0) {
+      localStorage.removeItem(key);
+    } else {
+      localStorage.setItem(key, JSON.stringify([...excluded]));
+    }
+  } catch {
+    // Ignore storage quota / privacy errors.
+  }
 }
