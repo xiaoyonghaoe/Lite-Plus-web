@@ -249,7 +249,8 @@
       "unlimited": "Unlimited",
       "used": "Used",
       "usedOf": "Used {{used}} of {{total}}",
-      "uuid": "UUID"
+      "uuid": "UUID",
+      "pricePerTB": "Price / TB (CNY)"
     },
     "nodeEdit": {
       "bandwidth": "Bandwidth",
@@ -435,7 +436,8 @@
       },
       "twoFactorCode": "2FA code",
       "twoFactorInvalid": "Invalid verification code",
-      "ungrouped": "Ungrouped"
+      "ungrouped": "Ungrouped",
+      "pricePerTB": "Price / TB (CNY)"
     },
     "notification": {
       "expire_enable": "Enable Expiration Reminder",
@@ -872,7 +874,8 @@
       "server": "Server",
       "status": "Status",
       "total": "Total",
-      "yearOverYear": "Year over year"
+      "yearOverYear": "Year over year",
+      "pricePerTB": "Price / TB (CNY)"
     },
     "tabs": {
       "monthly": "Monthly billing",

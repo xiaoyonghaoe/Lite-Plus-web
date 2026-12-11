@@ -150,6 +150,7 @@ import {
   toExpiryLocalDateTime,
 } from "@/lib/expiryDateTime";
 import { currencyForDisplay, currencyForStorage } from "@/lib/currency";
+import { formatPricePerTBCNY } from "@/utils/billing";
 import { SelectOrInput } from "@/components/ui/select-or-input";
 import AdminPageTitle from "@/components/admin/AdminPageTitle";
 import ExpiryDateField from "@/components/admin/ExpiryDateField";
@@ -805,6 +806,22 @@ const SortableRowCells = React.memo(function SortableRowCells({
           />
         )}
       </TableCell>
+      <TableCell className="!align-middle min-w-0 overflow-hidden" data-label={t("admin.nodeTable.pricePerTB", "每T流量价格")}>
+        {node.price_per_tb_cny ? (
+          <span
+            className="admin-cell-clip text-sm font-medium tabular-nums"
+            title={
+              Number(node.traffic_limit) > 0
+                ? `${formatPricePerTBCNY(node.price_per_tb_cny)} (${formatBytes(Number(node.traffic_limit))})`
+                : formatPricePerTBCNY(node.price_per_tb_cny)
+            }
+          >
+            {formatPricePerTBCNY(node.price_per_tb_cny)}
+          </span>
+        ) : (
+          <span className="text-sm text-muted-foreground">--</span>
+        )}
+      </TableCell>
       <TableCell className="!align-middle min-w-0 whitespace-normal" data-label={t("admin.nodeTable.tags", "标签")}>
         {(node.tags || "").trim() ? (
           <div className="admin-cell-clip-row" title={node.tags || ""}>
@@ -921,6 +938,14 @@ const SortableMobileCard = React.memo(function SortableMobileCard({
   }
   if (Number(node.price) !== 0) {
     cells.push([t("admin.nodeTable.billing"), billingValue]);
+  }
+  if (node.price_per_tb_cny) {
+    cells.push([
+      t("admin.nodeTable.pricePerTB", "每T流量价格"),
+      <span key="price_per_tb_cny" className="text-sm font-medium tabular-nums">
+        {formatPricePerTBCNY(node.price_per_tb_cny)}
+      </span>,
+    ]);
   }
   if ((node.tags || "").trim()) {
     cells.push([
@@ -1273,7 +1298,7 @@ const NodeTable = ({
         ) : (
         <div ref={tableWrapRef}>
         <Table
-          className={`admin-responsive-table admin-node-table min-w-[1172px] table-fixed text-sm${billingStack ? " admin-node-billing-stack" : ""}${activeWidths ? " is-column-sized" : ""}`}
+          className={`admin-responsive-table admin-node-table min-w-[1270px] table-fixed text-sm${billingStack ? " admin-node-billing-stack" : ""}${activeWidths ? " is-column-sized" : ""}`}
         >
           {activeWidths ? (
             <colgroup>
@@ -1317,6 +1342,10 @@ const NodeTable = ({
               <TableHead className="w-[80px]" style={nodeColumnStyle(activeWidths?.billing)}>
                 {t("admin.nodeTable.billing")}
                 {resizeHandle("billing")}
+              </TableHead>
+              <TableHead className="w-[98px]" style={nodeColumnStyle(activeWidths?.traffic_unit_price)}>
+                {t("admin.nodeTable.pricePerTB", "每T流量价格")}
+                {resizeHandle("traffic_unit_price")}
               </TableHead>
               <TableHead className="w-[116px]" style={nodeColumnStyle(activeWidths?.tags)}>
                 {t("admin.nodeTable.tags", "标签")}

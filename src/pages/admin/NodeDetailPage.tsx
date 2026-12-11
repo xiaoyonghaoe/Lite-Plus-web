@@ -58,7 +58,7 @@ import {
   formatExpiryLocalDisplay,
   normalizeExpiryTimezone,
 } from "@/lib/expiryDateTime";
-import { billingRequest, formatNodeRenewPrice, isLongTermExpiry } from "@/utils/billing";
+import { billingRequest, formatNodeRenewPrice, formatPricePerTBCNY, isLongTermExpiry } from "@/utils/billing";
 import NodeUsageStats from "@/pages/admin/NodeUsageStats";
 import {
   EMPTY_DISPLAY,
@@ -967,6 +967,12 @@ function BillingPanel({ node, onSaved }: { node: NodeDetail; onSaved: () => void
               label={t("admin.nodeDetail.expiredAt", "到期时间")}
               value={displayExpired || EMPTY_DISPLAY}
               muted={!displayExpired}
+            />
+            <DetailValueTile
+              icon={<WalletCards size={19} />}
+              label={t("admin.nodeDetail.pricePerTB", "每T流量价格")}
+              value={formatPricePerTBCNY(node.price_per_tb_cny, EMPTY_DISPLAY)}
+              muted={!node.price_per_tb_cny}
             />
           </Stack>
         </Surface>

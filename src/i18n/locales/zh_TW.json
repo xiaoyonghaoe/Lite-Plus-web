@@ -249,7 +249,8 @@
       "unlimited": "不限量",
       "used": "已用",
       "usedOf": "已用 {{used}}，共 {{total}}",
-      "uuid": "UUID"
+      "uuid": "UUID",
+      "pricePerTB": "每T流量價格"
     },
     "nodeEdit": {
       "bandwidth": "頻寬",
@@ -435,7 +436,8 @@
       },
       "twoFactorCode": "動態密碼（未啟用雙重驗證可留空）",
       "twoFactorInvalid": "動態密碼錯誤",
-      "ungrouped": "未分組"
+      "ungrouped": "未分組",
+      "pricePerTB": "每T流量價格"
     },
     "notification": {
       "expire_enable": "啟用伺服器續訂提醒",
@@ -872,7 +874,8 @@
       "server": "伺服器",
       "status": "狀態",
       "total": "總計",
-      "yearOverYear": "年增率"
+      "yearOverYear": "年增率",
+      "pricePerTB": "每T流量價格"
     },
     "tabs": {
       "monthly": "月度帳單",

@@ -41,6 +41,7 @@ export type NodeDetail = {
   billing_cycle: number;
   expired_at: string;
   expiry_timezone?: string;
+  price_per_tb_cny?: string | null;
   created_at: string;
   updated_at: string;
   [key: string]: any; 

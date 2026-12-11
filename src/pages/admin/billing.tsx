@@ -84,6 +84,7 @@ import {
   requestBillingCached,
   displayedRemainingDays,
   formatBillingMoney,
+  formatPricePerTBCNY,
   type BillingCurrency,
   type BillingEntry,
   type BillingEntryPage,
@@ -664,13 +665,14 @@ function ServerList({
   return (
     <>
       <Box sx={{ display: { xs: "none", md: "block" } }} className="admin-responsive-table-wrap overflow-x-auto">
-        <Table container={false} className="admin-responsive-table km-billing-server-table min-w-[1300px] table-fixed">
+        <Table container={false} className="admin-responsive-table km-billing-server-table min-w-[1410px] table-fixed">
           <TableHeader><TableRow>
-            <TableHead className="w-[190px]">{t("billing.table.server")}</TableHead><TableHead className="w-[130px]">{t("billing.table.nativePrice")}</TableHead><TableHead className="w-[360px]">{t("billing.table.averages")}</TableHead><TableHead className="w-[120px]">{t("billing.table.monthExtra")}</TableHead><TableHead className="w-[130px]">{t("billing.table.monthTotal")}</TableHead><TableHead className="w-[150px]">{t("billing.table.expiry")}</TableHead><TableHead className="w-[120px]">{t("billing.table.remainingValue")}</TableHead><BillingActionHead>{t("billing.table.actions")}</BillingActionHead>
+            <TableHead className="w-[190px]">{t("billing.table.server")}</TableHead><TableHead className="w-[130px]">{t("billing.table.nativePrice")}</TableHead><TableHead className="w-[115px]">{t("billing.table.pricePerTB", "每T流量价格")}</TableHead><TableHead className="w-[360px]">{t("billing.table.averages")}</TableHead><TableHead className="w-[120px]">{t("billing.table.monthExtra")}</TableHead><TableHead className="w-[130px]">{t("billing.table.monthTotal")}</TableHead><TableHead className="w-[150px]">{t("billing.table.expiry")}</TableHead><TableHead className="w-[120px]">{t("billing.table.remainingValue")}</TableHead><BillingActionHead>{t("billing.table.actions")}</BillingActionHead>
           </TableRow></TableHeader>
           <TableBody>{data.items.map((server) => <TableRow key={server.client}>
             <TableCell><BillingServerIdentity server={server} groupFallback={t("billing.status.noGroup")} /></TableCell>
             <TableCell><ServerStatus server={server} />{server.billing_status === "recurring" ? <><Typography sx={{ fontSize: 13.5, fontWeight: 400 }}>{formatBillingMoney(server.original_amount, server.original_currency)}</Typography><Typography color="text.secondary" sx={{ fontSize: 12 }}>{billingCycleLabel(t, server.billing_cycle_days)} · {billingCurrencySymbol(server.original_currency)}</Typography></> : null}</TableCell>
+            <TableCell><Typography sx={{ fontSize: 13.5, fontWeight: 400, fontVariantNumeric: "tabular-nums" }}>{formatPricePerTBCNY(server.price_per_tb_cny)}</Typography></TableCell>
             <TableCell>
               <Box className="km-billing-averages">
                 {[[t("billing.common.dailyAverage"), server.daily_average], [t("billing.common.monthlyAverage"), server.monthly_average], [t("billing.common.yearlyAverage"), server.yearly_average]].map(([label, value]) => (
@@ -692,7 +694,7 @@ function ServerList({
       <Stack spacing={1.25} sx={{ display: { xs: "flex", md: "none" }, p: 1.25 }}>
         {data.items.map((server) => <Paper key={server.client} variant="outlined" sx={{ borderRadius: "8px", overflow: "hidden", borderColor: "divider" }}>
           <Stack direction="row" spacing={1.25} sx={{ p: 1.5, alignItems: "center", bgcolor: "action.hover" }}><Box sx={{ minWidth: 0, flex: 1 }}><BillingServerIdentity server={server} groupFallback={t("billing.status.noGroup")} /></Box><DetailsButton onClick={() => onDetails(server)} /></Stack>
-          <Box sx={{ display: "grid", gridTemplateColumns: "1fr 1fr" }}>{[[t("billing.table.nativePrice"), server.billing_status === "recurring" ? formatBillingMoney(server.original_amount, server.original_currency) : server.billing_status === "free" ? t("billing.status.free") : server.billing_status === "one_time" ? t("billing.status.oneTime") : t("billing.status.unconfigured")], [t("billing.common.monthlyAverage"), formatBillingMoney(server.monthly_average, currency)], [t("billing.table.monthExtra"), formatBillingMoney(server.month_extra, currency)], [t("billing.table.monthTotal"), formatBillingMoney(server.month_total, currency)], [t("billing.table.expiry"), <ExpiryDisplay key="expiry" server={server} />], [t("billing.table.remainingValue"), formatBillingMoney(server.remaining_value, currency)]].map(([label, value]) => <Box key={String(label)} sx={{ p: 1.35, borderTop: 1, borderRight: 1, borderColor: "divider", minWidth: 0, "&:nth-of-type(2n)": { borderRight: 0 } }}><Typography color="text.secondary" sx={{ mb: 0.4, fontSize: 11.5 }}>{label}</Typography><Typography component="div" sx={{ fontSize: 13.5, fontWeight: 400, minWidth: 0 }}>{value}</Typography></Box>)}</Box>
+          <Box sx={{ display: "grid", gridTemplateColumns: "1fr 1fr" }}>{[[t("billing.table.nativePrice"), server.billing_status === "recurring" ? formatBillingMoney(server.original_amount, server.original_currency) : server.billing_status === "free" ? t("billing.status.free") : server.billing_status === "one_time" ? t("billing.status.oneTime") : t("billing.status.unconfigured")], [t("billing.table.pricePerTB", "每T流量价格"), formatPricePerTBCNY(server.price_per_tb_cny)], [t("billing.common.monthlyAverage"), formatBillingMoney(server.monthly_average, currency)], [t("billing.table.monthExtra"), formatBillingMoney(server.month_extra, currency)], [t("billing.table.monthTotal"), formatBillingMoney(server.month_total, currency)], [t("billing.table.expiry"), <ExpiryDisplay key="expiry" server={server} />], [t("billing.table.remainingValue"), formatBillingMoney(server.remaining_value, currency)]].map(([label, value]) => <Box key={String(label)} sx={{ p: 1.35, borderTop: 1, borderRight: 1, borderColor: "divider", minWidth: 0, "&:nth-of-type(2n)": { borderRight: 0 } }}><Typography color="text.secondary" sx={{ mb: 0.4, fontSize: 11.5 }}>{label}</Typography><Typography component="div" sx={{ fontSize: 13.5, fontWeight: 400, minWidth: 0 }}>{value}</Typography></Box>)}</Box>
         </Paper>)}
       </Stack>
       <AdminPagination page={page} total={data.pagination.total} pageSize={pageSize} onPageChange={onPage} onPageSizeChange={onPageSize} showSummary={false} />

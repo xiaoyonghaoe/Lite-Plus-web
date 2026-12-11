@@ -69,6 +69,8 @@ export type BillingServer = {
   expiry_timezone?: string | null;
   remaining_days?: number | null;
   remaining_value?: string | null;
+  traffic_limit?: number;
+  price_per_tb_cny?: string | null;
 };
 
 export type BillingPageInfo = {
@@ -362,6 +364,14 @@ export function formatBillingMoney(
   const prefix =
     currencySymbols[raw] || currencySymbols[raw.toUpperCase()] || `${raw} `;
   return `${sign}${prefix}${grouped}${decimal}`;
+}
+
+export function formatPricePerTBCNY(
+  amount: string | null | undefined,
+  empty = "--",
+): string {
+  if (amount == null || amount === "") return empty;
+  return `${formatBillingMoney(amount, "CNY")}/T`;
 }
 
 export function billingDate(value?: string | null): string {

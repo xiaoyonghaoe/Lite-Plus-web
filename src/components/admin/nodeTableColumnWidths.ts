@@ -7,6 +7,7 @@ export const NODE_COLUMN_KEYS = [
   "group",
   "remark",
   "billing",
+  "traffic_unit_price",
   "tags",
   "action",
 ] as const
@@ -25,6 +26,7 @@ export const NODE_COLUMN_MIN: NodeColumnWidths = {
   group: 64,
   remark: 64,
   billing: 88,
+  traffic_unit_price: 92,
   tags: 72,
   action: 268,
 }
@@ -39,6 +41,7 @@ export const NODE_COLUMN_PREFERRED: NodeColumnWidths = {
   group: 64,
   remark: 64,
   billing: 80,
+  traffic_unit_price: 98,
   tags: 116,
   action: 308,
 }

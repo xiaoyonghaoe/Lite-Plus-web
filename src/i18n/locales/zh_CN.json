@@ -249,7 +249,8 @@
       "unlimited": "未限流",
       "used": "已用",
       "usedOf": "已用 {{used}}，共 {{total}}",
-      "uuid": "UUID"
+      "uuid": "UUID",
+      "pricePerTB": "每T流量价格"
     },
     "nodeEdit": {
       "bandwidth": "带宽",
@@ -435,7 +436,8 @@
       },
       "twoFactorCode": "动态口令",
       "twoFactorInvalid": "验证码错误",
-      "ungrouped": "未分组"
+      "ungrouped": "未分组",
+      "pricePerTB": "每T流量价格"
     },
     "notification": {
       "expire_enable": "是否启用过期提醒",
@@ -872,7 +874,8 @@
       "server": "服务器",
       "status": "状态",
       "total": "合计",
-      "yearOverYear": "同比"
+      "yearOverYear": "同比",
+      "pricePerTB": "每T流量价格"
     },
     "tabs": {
       "monthly": "月度账单",

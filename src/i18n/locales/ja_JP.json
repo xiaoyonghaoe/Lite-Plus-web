@@ -249,7 +249,8 @@
       "unlimited": "無制限",
       "used": "使用済み",
       "usedOf": "{{used}} / {{total}} を使用中",
-      "uuid": "UUID"
+      "uuid": "UUID",
+      "pricePerTB": "1TB単価 (CNY)"
     },
     "nodeEdit": {
       "bandwidth": "帯域幅",
@@ -435,7 +436,8 @@
       },
       "twoFactorCode": "ワンタイムコード",
       "twoFactorInvalid": "確認コードが正しくありません",
-      "ungrouped": "未グループ"
+      "ungrouped": "未グループ",
+      "pricePerTB": "1TB単価 (CNY)"
     },
     "notification": {
       "expire_enable": "期限切れ通知を有効にしますか",
@@ -872,7 +874,8 @@
       "server": "サーバー",
       "status": "状態",
       "total": "合計",
-      "yearOverYear": "前年比"
+      "yearOverYear": "前年比",
+      "pricePerTB": "1TB単価 (CNY)"
     },
     "tabs": {
       "monthly": "月次請求",
